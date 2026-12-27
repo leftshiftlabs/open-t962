@@ -130,7 +130,7 @@ The board reads `update.txt` from the latest release a minute after it starts, t
 3. It updates itself and restarts.
 4. Once the new board firmware has proved itself, it updates the oven chip.
 
-The signature is what makes this safe. The connection is TLS 1.3, but the board doesn't check GitHub's certificate, so someone on the network could hide a new release, or offer one that isn't the newest. They can't offer their own firmware, or a version older than the one installed. (Simulated from start to finish. On hardware, the check has reached GitHub. No release has been installed yet.)
+The signature is what makes this safe. The connection is TLS 1.3, but the board doesn't check GitHub's certificate, so someone on the network could hide a new release, or offer one that isn't the newest. They can't offer their own firmware, or a version older than the one installed. (Measured: 0.2.0 was installed on both chips this way. A check takes about 1.4 seconds.)
 
 ### The Wi-Fi board
 
@@ -223,7 +223,6 @@ The private half of the signing key is the repository secret `RELEASE_KEY`. Keep
 
 ## 12. Next
 
-1. Installing a real release from GitHub, on both chips.
-2. First heat: a 50 °C bake with someone beside the oven, then an empty run beside a separate thermocouple. The two sensors read 9 °C apart in a cool oven, so they need calibrating.
-3. Setup with a phone, over the oven's own network. Built, not tried with a real phone.
-4. Restoring the factory firmware with `tools/oven.py restore`. It uses the same steps as the install, but hasn't been tried.
+1. First heat: a 50 °C bake with someone beside the oven, then an empty run beside a separate thermocouple. The two sensors read 9 °C apart in a cool oven, so they need calibrating.
+2. Setup with a phone, over the oven's own network. Built, not tried with a real phone.
+3. Restoring the factory firmware with `tools/oven.py restore`. It uses the same steps as the install, but hasn't been tried.

@@ -133,7 +133,7 @@ const say = t => { $("say").textContent = t; clearTimeout(hush); hush = setTimeo
 async function api(method, path, body) {
   const file = body instanceof Blob;
   const r = await fetch("/api/v1" + path, {
-    method, body: body === undefined ? undefined : file ? body : JSON.stringify(body),
+    method, signal: AbortSignal.timeout(file ? 180000 : 8000), body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     headers: body === undefined ? {} : { "Content-Type": file ? "application/octet-stream" : "application/json" },
   }).catch(() => { throw new Error("The oven's Wi-Fi board isn't answering.") });
   if (r.status === 401 && path !== "/login") { gate(); throw new Error("") }
@@ -338,7 +338,7 @@ const pages = {
         ? `<p style="margin-top:10px"><b>${lost ? "Restarting the Wi-Fi board" : steps[now.step]}${now?.version ? " " + now.version : ""}</b></p><progress max="100" ${now?.percent != null ? `value="${now.percent}"` : ""} style="margin:10px 0 6px"></progress><p class="soft small">Leave the oven switched on. If the new firmware doesn't work, the old one comes back.</p>`
         : `<dl class="vers">${old.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
           <p role="status">${u.checking ? "Asking GitHub" : u.problem ? `<span class="bad">${esc(u.problem)}</span>` : u.latest?.newer ? `<b>Version ${u.latest.version} is out.</b> <a href="${esc(u.latest.page)}" target="_blank" rel="noopener">What's new</a>` : u.latest ? "Both are up to date." : ""}</p>
-          <div class="acts">${u.latest?.newer ? `<button class="main" id="get">Update both to ${u.latest.version}</button>` : ""}<button id="look" ${u.checking ? "disabled" : ""}>Look for updates</button></div>`;
+          <div class="acts">${u.latest?.newer ? `<button class="main" id="get">Update both to ${u.latest.version}</button>` : ""}<button id="look" ${u.checking ? "disabled" : ""}>${u.checking ? "Looking for updates" : "Look for updates"}</button></div>`;
       if ($("fw").dataset.html === html) return;
       $("fw").dataset.html = html; $("fw").innerHTML = html;
       if ($("look")) $("look").onclick = attempt(async () => { await api("POST", "/updates/check"); await follow() });
