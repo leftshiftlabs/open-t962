@@ -84,6 +84,7 @@ pub extern "C" fn serve() -> usize {
         cookie: text(line()),
         api_key: text(line()),
         body: line(),
+        ..Default::default()
     };
     let reply = with(|w| w.serve(&r));
     let cookie = reply.headers.iter().find(|h| h.0 == "Set-Cookie");

@@ -256,6 +256,11 @@ impl Hub {
         self.connect();
     }
 
+    pub fn wifi_off(&mut self) {
+        self.wifi.on = false;
+        self.connect();
+    }
+
     pub fn scan(&mut self) {
         self.commands.push(NetCommand::Scan)
     }

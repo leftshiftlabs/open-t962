@@ -5,11 +5,15 @@
 extern crate alloc;
 
 mod api;
+mod head;
 mod hub;
+mod mcp;
+pub mod names;
 mod profile;
 mod update;
 
 pub use api::{Asset, Body, Request, Response};
+pub use head::Head;
 pub use hub::{Change, Hub, NetCommand, Staging};
 pub use profile::*;
 pub use update::{Package, SNIFF, sniff};

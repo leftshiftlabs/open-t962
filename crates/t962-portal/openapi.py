@@ -105,3 +105,50 @@ doc = {
     "paths": paths,
 }
 pathlib.Path(__file__).with_name("openapi.json").write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
+
+
+# The same schemas again, as tools for AI assistants. src/mcp.rs maps each tool to its API route.
+def inline(t):
+    if isinstance(t, dict):
+        if "$ref" in t: return inline(schemas[t["$ref"].rsplit("/", 1)[1]])
+        return {k: inline(v) for k, v in t.items() if k != "example"}
+    return [inline(v) for v in t] if isinstance(t, list) else t
+
+def tool(tool_name, title, text, kind="reads", need="", **p):
+    hints = {"reads": {"readOnlyHint": True}, "adds": {"destructiveHint": False, "idempotentHint": False}, "sets": {"destructiveHint": False, "idempotentHint": True},
+             "risky": {"destructiveHint": True}}[kind]
+    return {"name": tool_name, "title": title, "description": text, "inputSchema": {**inline(obj(need, **p)), "additionalProperties": False},
+            "annotations": {**hints, "openWorldHint": False}}
+
+ID = about(I, "From the matching list tool")
+given = lambda n: {k: v for k, v in schemas[n]["properties"].items() if not v.get("readOnly")}
+change = "Leave out `id` to add a new one. With `id`, everything about that one is replaced, so read it first."
+ask = "This turns on a mains heater. Before calling it, ask the person to confirm that they are next to the oven, the drawer is shut and the right board is in. "
+tools = [
+    tool("get_status", "Read the oven", "Temperature, what the oven is doing, the target, time elapsed and any fault. Temperatures are °C and times are seconds. Poll every 5 seconds or slower during a run."),
+    tool("start_profile", "Start a reflow run", ask + "Then read `get_status` to see whether the oven took it up.", "risky", "profile", profile=about(I, "Profile id from `list_profiles`")),
+    tool("start_bake", "Hold a temperature", ask + "Holds one temperature, for drying boards or parts.", "risky", "temp minutes", temp=about(I, "°C", minimum=30, maximum=300), minutes=about(I, "Counted once the oven is hot", minimum=1, maximum=95)),
+    tool("stop", "Stop and cool", "Switches the heater off and cools down. Safe to call at any time, without asking first.", "sets"),
+    tool("list_profiles", "List profiles", "Every reflow profile with its paste and how well its plan fits that paste's data sheet. `index` is the process window index: 0 is ideal and above 100 is outside the limits."),
+    tool("get_profile", "Read a profile", "One profile in full, with its recipe, its temperature every 10 seconds and its checks against the paste.", need="id", id=ID),
+    tool("preview_profile", "Try a profile", "Works out a profile's curve and its checks against the paste without saving it. Use this to tune a recipe before `save_profile`.", need="name", **given("ProfileInput")),
+    tool("save_profile", "Save a profile", change, "risky", "name", id=ID, **given("ProfileInput")),
+    tool("delete_profile", "Delete a profile", "Can't be undone. It also comes off the oven's own list.", "risky", "id", id=ID),
+    tool("keep_on_oven", "Keep a profile on the oven", "Copies a profile to the oven so it can be started from the panel without Wi-Fi, or takes it off again. The oven has room for six.", "sets", "id keep", id=ID, keep=B),
+    tool("list_pastes", "List pastes", "Solder pastes with the limits from their data sheets."),
+    tool("save_paste", "Save a paste", "Take the limits from the paste's own data sheet. " + change, "risky", "name meltsAt limits", id=ID, **given("Paste")),
+    tool("delete_paste", "Delete a paste", "Can't be undone. Refused while a profile uses it.", "risky", "id", id=ID),
+    tool("list_runs", "List runs", "The last 30 runs, newest first, each with its result and how the measured curve compares with the paste's limits."),
+    tool("get_run", "Read a run", "One run in full: the plan, the measured curve and each check.", need="id", id=about(S, "Run id from `list_runs`, or `current` for the one in progress")),
+    tool("note_run", "Write a note on a run", "Replaces the run's note, for example with how the joints looked.", "sets", "id notes", id=ID, notes=about(S, "Up to 400 letters", maxLength=400)),
+    tool("delete_run", "Delete a run", "Can't be undone.", "risky", "id", id=ID),
+    tool("get_settings", "Read settings", "Sensor calibration, slowest fan speed and the finish beep."),
+    tool("change_settings", "Change settings", "Changes only what is given. The gains and offsets change what every temperature means, so ask before touching them.", "risky", **given("Settings")),
+    tool("get_wifi", "Read Wi-Fi", "The network, signal and address, and the networks found by the last `find_networks`."),
+    tool("find_networks", "Look for networks", "Starts a search. Read `get_wifi` about 5 seconds later.", "sets"),
+    tool("join_network", "Join a network", "Moves the oven to another Wi-Fi network. This connection ends, and the oven gets a new address.", "risky", "ssid", ssid=S, password=about(S, "Empty for an open network")),
+    tool("get_versions", "Read firmware versions", "Versions on both chips and the state of an update. To install firmware, send the file to POST /api/v1/updates."),
+]
+line = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
+pathlib.Path(__file__).with_name("tools.json").write_text(line)
+print(len(tools), "tools,", len(line), "bytes")

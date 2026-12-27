@@ -26,7 +26,12 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
         h.map_or(String::new(), |h| h.value.to_string())
     };
     let (host, origin, kind) = (get("Host"), get("Origin"), get("Content-Type"));
-    let (cookie, key) = (get("Cookie"), get("X-Api-Key"));
+    let (cookie, bearer) = (get("Cookie"), get("Authorization"));
+    let key = match bearer.strip_prefix("Bearer ") {
+        Some(k) => k.to_string(),
+        None => get("X-Api-Key"),
+    };
+    let mcp = [get("MCP-Protocol-Version"), get("Mcp-Method"), get("Mcp-Name")];
     let path = r.url().split('?').next().unwrap_or("/").to_string();
     let method = r.method().to_string();
     let mut body = Vec::new();
@@ -58,6 +63,9 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
         content_type: &kind,
         cookie: &cookie,
         api_key: &key,
+        mcp_version: &mcp[0],
+        mcp_method: &mcp[1],
+        mcp_name: &mcp[2],
         body: &body,
     });
     let zipped = matches!(reply.body, Body::Asset(_));

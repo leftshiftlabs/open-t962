@@ -16,6 +16,9 @@ pub struct Request<'a> {
     pub content_type: &'a str,
     pub cookie: &'a str,
     pub api_key: &'a str,
+    pub mcp_version: &'a str,
+    pub mcp_method: &'a str,
+    pub mcp_name: &'a str,
     pub body: &'a [u8],
 }
 
@@ -114,7 +117,7 @@ fn word<T: serde::Serialize>(v: T) -> Value {
     s
 }
 
-fn version(v: [u8; 3]) -> String {
+pub(crate) fn version(v: [u8; 3]) -> String {
     format!("{}.{}.{}", v[0], v[1], v[2])
 }
 
@@ -180,7 +183,10 @@ impl Hub {
     }
 
     pub fn handle(&mut self, r: &Request) -> Response {
-        let reply = self.allow(r).and_then(|()| self.route(r));
+        let reply = self.allow(r).and_then(|()| match r.path {
+            "/mcp" => Ok(self.mcp(r)),
+            _ => self.route(r),
+        });
         reply.unwrap_or_else(|(status, error)| Response {
             status,
             kind: JSON,
