@@ -1,8 +1,20 @@
 fn main() {
+    pack_web();
     linker_be_nice();
     check_xtensa_linker_available();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+}
+
+fn pack_web() {
+    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../web");
+    for f in ["index.html", "docs.html", "build.py", "vendor"] {
+        println!("cargo:rerun-if-changed={web}/{f}");
+    }
+    let packed = std::process::Command::new("python3")
+        .arg(format!("{web}/build.py"))
+        .status();
+    assert!(packed.is_ok_and(|s| s.success()), "web/build.py needs python3");
 }
 
 #[cfg(unix)]
