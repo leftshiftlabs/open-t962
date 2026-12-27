@@ -160,8 +160,8 @@ impl App {
         if online {
             halo(fb, X, TOP, 20 + sin((self.now / 14) as i32) * 2 / 127, 30);
         }
-        hills(fb, 52, 11, 9);
-        for y in TOP..52 {
+        hills(fb, FOOT, 11, 9);
+        for y in TOP..FOOT {
             let w = (y - TOP) / 6;
             fb.set(X - w, y, true);
             fb.set(X + w, y, true);
@@ -213,7 +213,7 @@ impl App {
                 (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::WrongPassword => {
-                small(fb, "Wrong password.", "Find it again to retry.");
+                small(fb, "Wrong password.", "Scan again to retry.");
                 (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::NotFound => {
@@ -238,32 +238,32 @@ impl App {
 
     pub(crate) fn networks(&self, fb: &mut Fb) {
         let n = self.found.len();
-        let scroll = (self.net_pos - 256).clamp(0, (n.max(SHOWN) - SHOWN) as i32 * 256) * 13 / 256;
+        let scroll = (self.net_pos - 256).clamp(0, (n.max(SHOWN) - SHOWN) as i32 * 256) * ROW / 256;
         for (i, f) in self.found.iter().enumerate() {
-            let y = i as i32 * 13 - scroll;
-            if !(-12..52).contains(&y) {
+            let y = i as i32 * ROW - scroll;
+            if !(-ROW..FOOT).contains(&y) {
                 continue;
             }
             let end = f.ssid.char_indices().nth(17).map_or(f.ssid.len(), |c| c.0);
             let font = if self.is_current(i) { &BOLD } else { &SMALL };
-            fb.text(font, &f.ssid[..end], 5, y + 10, Left, true);
+            fb.text(font, &f.ssid[..end], 5, y + 9, Left, true);
             for b in 0..4 {
                 let h = 2 + b * 2;
                 let lit = b < f.bars as i32;
-                fb.rect(108 + b * 3, y + 10 - h, 2, h, lit);
-                fb.set(108 + b * 3, y + 9, true);
+                fb.rect(108 + b * 3, y + 9 - h, 2, h, lit);
+                fb.set(108 + b * 3, y + 8, true);
             }
             if f.locked {
-                fb.rect(97, y + 5, 7, 5, true);
-                fb.rect(98, y + 2, 5, 3, true);
-                fb.rect(99, y + 3, 3, 2, false);
+                fb.rect(97, y + 4, 7, 5, true);
+                fb.rect(98, y + 1, 5, 3, true);
+                fb.rect(99, y + 2, 3, 2, false);
             }
         }
         if n > 0 {
-            let bar = self.net_pos * 13 / 256 - scroll;
-            for y in bar..bar + 12 {
+            let bar = self.net_pos * ROW / 256 - scroll;
+            for y in bar..bar + ROW - 1 {
                 for x in 1..122 {
-                    if !((x == 1 || x == 121) && (y == bar || y == bar + 11)) {
+                    if !((x == 1 || x == 121) && (y == bar || y == bar + ROW - 2)) {
                         fb.flip(x, y)
                     }
                 }
@@ -273,8 +273,8 @@ impl App {
                 let r = ((self.now / 30) as i32 + i * 12) % 60;
                 for a in 0..64 {
                     let (c, s) = (cos(a + 128), sin(a + 128));
-                    fb.glow(64 + c * r / 127, 51 + s * r / 127, 66 - r);
-                    fb.glow(64 - c * r / 127, 51 + s * r / 127, 66 - r)
+                    fb.glow(64 + c * r / 127, 47 + s * r / 127, 66 - r);
+                    fb.glow(64 - c * r / 127, 47 + s * r / 127, 66 - r)
                 }
             }
             fb.label(&BOLD, "Scanning", 64, 26, Center);
@@ -309,9 +309,6 @@ impl App {
             let ready = t.text.len() >= 8;
             let del = if t.text.is_empty() { "Back" } else { "Del" };
             keys(fb, ["abc", "ABC", "1#", del], if ready { "Join" } else { "" });
-            if !ready {
-                fb.rect(99, 51, 29, 13, false)
-            }
             return;
         }
         for k in 0..4u8 {
@@ -355,7 +352,10 @@ impl App {
                 );
             }
         }
-        keys(fb, ["F1", "F2", "F3", "F4"], "Back");
+        for (i, k) in ["F1", "F2", "F3", "F4"].into_iter().enumerate() {
+            cap(fb, k, 12 + i as i32 * 25, 55);
+        }
+        button(fb, "Back");
     }
 
     pub(crate) fn scan(&self, fb: &mut Fb) {
@@ -393,9 +393,7 @@ impl App {
             let f = if i == 0 { &BOLD } else { &SMALL };
             fb.text(f, l, 2, 10 + i as i32 * 10, Left, true);
         }
-        fb.pill(1, 53, 27, 11);
-        fb.text(&SMALL, "S", 14, 62, Center, false);
-        fb.text(&SMALL, "Back", 32, 62, Left, true);
+        button_at(fb, "Back", 1);
     }
 
     pub(crate) fn password(&self, fb: &mut Fb) {
@@ -428,15 +426,27 @@ impl App {
         } else {
             "For the web page and the API"
         };
-        fb.label(&SMALL, hint, 64, 46, Center);
+        fb.label(&SMALL, hint, 64, 43, Center);
         let new = if self.rotate_asked.is_some() { "Yes" } else { "New" };
         keys(fb, ["Off", new, "", ""], "Back");
     }
 
     pub(crate) fn updating(&self, fb: &mut Fb) {
         let (done, oven) = self.update;
-        let edge = done as i32 * 128 / 100;
         stars(fb, self.now, 30, 20);
+        if oven {
+            // The bootloader takes over from here. It keeps this picture and
+            // can only draw the bar, so nothing else may depend on progress.
+            mountain(fb, &ridge(self.curve(0), 0, W, 28), 54);
+            fb.label(&BOLD, "Updating oven", 2, 10, Left);
+            fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
+            fb.rect(0, 55, W, 9, false);
+            fb.rect(0, 57, W, 6, true);
+            fb.rect(1, 58, W - 2, 4, false);
+            fb.rect(2, 59, done as i32 * 124 / 100, 2, true);
+            return;
+        }
+        let edge = done as i32 * 128 / 100;
         let r = ridge(self.curve(0), 0, W, 30);
         for x in edge..W {
             let v = r[x as usize] as i32;
@@ -452,8 +462,7 @@ impl App {
         for y in H - 1 - r[edge.min(127) as usize] as i32 - 4..H {
             fb.set(edge, y, true)
         }
-        let what = if oven { "Updating oven" } else { "Updating Wi-Fi" };
-        fb.label(&BOLD, what, 2, 10, Left);
+        fb.label(&BOLD, "Updating Wi-Fi", 2, 10, Left);
         fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
         fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
     }

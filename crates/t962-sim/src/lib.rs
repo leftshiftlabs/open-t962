@@ -141,6 +141,10 @@ pub fn visit(name: &str) -> World {
             go(&mut w, &[F2], 0)
         }
         "Updating" => w.show_update(43),
+        "Updating oven" => {
+            w.show_update(43);
+            w.app.update.1 = true
+        }
         "Firmware" | "New firmware" | "Firmware not installed" => {
             if name != "Firmware" {
                 w.released = Some([0, 9, 0])
@@ -162,7 +166,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 34] = [
+pub const VIEWS: [&str; 35] = [
     "Boot",
     "Home",
     "Curves",
@@ -194,6 +198,7 @@ pub const VIEWS: [&str; 34] = [
     "Password on",
     "Rotate",
     "Updating",
+    "Updating oven",
     "Firmware",
     "New firmware",
     "Firmware not installed",

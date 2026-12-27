@@ -168,18 +168,70 @@ fn moon(fb: &mut Fb, cx: i32, cy: i32, r: i32, lit: i32) {
     }
 }
 
-pub(crate) fn button(fb: &mut Fb, s: &str) {
-    fb.rect(99, 51, 29, 13, false);
-    fb.pill(101, 53, 27, 11);
-    fb.text(&SMALL, s, 114, 62, Center, false);
+/// Where the keys' names and labels start.
+pub(crate) const FOOT: i32 = 47;
+/// Height of a row in a list. Four fit above the keys.
+pub(crate) const ROW: i32 = 12;
+/// Middles of the labels for F1 to F4.
+const KEYS: [i32; 4] = [11, 36, 62, 88];
+
+/// The name printed on a key, three pixels wide a letter.
+fn key_name(fb: &mut Fb, name: &str, cx: i32, top: i32) {
+    let x = cx - name.len() as i32 * 2 + 1;
+    for (i, c) in name.bytes().enumerate() {
+        let rows = match c {
+            b'F' => [7, 4, 6, 4, 4],
+            b'1' => [2, 6, 2, 2, 7],
+            b'2' => [6, 1, 2, 4, 7],
+            b'3' => [6, 1, 2, 1, 6],
+            b'4' => [5, 5, 7, 1, 1],
+            _ => [3, 4, 2, 1, 6],
+        };
+        for (y, r) in rows.into_iter().enumerate() {
+            for dx in 0..3 {
+                if r >> (2 - dx) & 1 != 0 {
+                    fb.set(x + i as i32 * 4 + dx, top + 1 + y as i32, false)
+                }
+            }
+        }
+    }
 }
 
+/// A small key cap.
+pub(crate) fn cap(fb: &mut Fb, name: &str, cx: i32, top: i32) {
+    fb.pill(cx - 6, top, 13, 7);
+    key_name(fb, name, cx, top);
+}
+
+/// What S does, on a key cap with its left edge at `x`.
+pub(crate) fn button_at(fb: &mut Fb, s: &str, x: i32) {
+    fb.rect(x - 1, FOOT - 2, 30, 19, false);
+    fb.pill(x, FOOT, 27, 17);
+    key_name(fb, "S", x + 13, FOOT);
+    fb.text(&SMALL, s, x + 13, 62, Center, false);
+}
+
+pub(crate) fn button(fb: &mut Fb, s: &str) {
+    button_at(fb, s, 101)
+}
+
+/// Labels for F1 to F4 and S, each under a cap with the key's name. The keys are
+/// spread wider than the display, so position alone doesn't say which is which.
+/// A key with an empty label does nothing and gets no cap. A space gives it one
+/// and leaves room for a picture.
 pub(crate) fn keys(fb: &mut Fb, k: [&str; 4], main: &str) {
-    fb.rect(0, 52, W, 12, false);
-    for (i, s) in k.into_iter().enumerate() {
-        fb.text(&SMALL, s, 12 + i as i32 * 25, 62, Center, true);
+    fb.rect(0, FOOT, W, H - FOOT, false);
+    for ((s, name), cx) in k.into_iter().zip(["F1", "F2", "F3", "F4"]).zip(KEYS) {
+        if s.is_empty() {
+            continue;
+        }
+        cap(fb, name, cx, FOOT);
+        let half = (Fb::new().text(&SMALL, s, 0, 9, Left, true) + 1) / 2;
+        fb.text(&SMALL, s, cx.clamp(half, 99 - half), 62, Center, true);
     }
-    button(fb, main);
+    if !main.is_empty() {
+        button(fb, main)
+    }
 }
 
 impl App {
@@ -226,23 +278,23 @@ impl App {
     fn home(&self, fb: &mut Fb) {
         stars(fb, self.now, 34, 26);
         moon(fb, 115, 11, 8, 84);
-        hills(fb, 52, 13, 10);
-        mountain(fb, &ridge(self.curve(self.sel), 0, W, 31), 52);
+        hills(fb, FOOT, 13, 10);
+        mountain(fb, &ridge(self.curve(self.sel), 0, W, 29), FOOT);
         fb.degrees(&NUM32, self.temp_shown(), self.letter(), 1, 34, 3);
         fb.label(
             &SMALL,
             if self.temp() > SAFE { "Hot" } else { "Ready" },
             2,
-            46,
+            45,
             Left,
         );
-        fb.label(&BOLD, self.name(self.sel), 127, 49, Right);
-        keys(fb, ["Bake", "Curve", "Set", ""], "Start");
+        fb.label(&BOLD, self.name(self.sel), 127, 45, Right);
+        keys(fb, ["Bake", "Curve", "Menu", if self.board { " " } else { "" }], "Start");
         if self.board {
-            self.signal(fb, 87, 61)
+            self.signal(fb, 88, 62)
         }
         if matches!(self.news, News::New(_)) {
-            fb.disc(71, 55, 1, true)
+            fb.disc(77, 57, 1, true)
         }
     }
 
@@ -258,9 +310,9 @@ impl App {
             let scale = 256 - d.max(0) * 22 / 256;
             let w = 126 * scale / 256;
             let base = if d < 0 {
-                51 - d * 44 / 256
+                45 - d * 32 / 256
             } else {
-                51 - d * 7 / 256
+                45 - d * 4 / 256
             };
             let r = ridge(self.curve(i as usize), (W - w) / 2, w, 24 * scale / 256);
             if d.abs() < 40 {
@@ -306,18 +358,18 @@ impl App {
             if self.sel < BUILTIN.len() || self.slot(self.sel).is_some() {
                 "Use"
             } else {
-                "Make"
+                "New"
             },
         );
     }
 
     fn edit(&self, fb: &mut Fb) {
         let c = self.curve(self.sel);
-        let r = ridge(c, 0, W, 28);
+        let r = ridge(c, 0, W, 23);
         stars(fb, self.now, 30, 14);
-        mountain(fb, &r, 52);
+        mountain(fb, &r, FOOT);
         let x = self.point as i32 * 10 * 127 / c.secs();
-        let y = 52 - r[x as usize] as i32;
+        let y = FOOT - r[x as usize] as i32;
         fb.rect(x - 1, y - 14, 3, 15, false);
         fb.line(x, y - 13, x, y, true);
         let side = if x > 112 { -1 } else { 1 };
@@ -372,7 +424,7 @@ impl App {
         for x in 0..W {
             fb.set(x, SEA, true)
         }
-        for y in SEA + 2..52 {
+        for y in SEA + 2..FOOT {
             let d = y - SEA;
             let phase = (self.now / 9) as i32;
             let wob = sin(phase + d * 47) * (1 + d / 4) / 127;
@@ -415,41 +467,41 @@ impl App {
     }
 
     fn setup(&self, fb: &mut Fb) {
-        let scroll = (self.row_pos - 256).clamp(0, (SETUP_ROWS as i32 - 4) * 256) * 13 / 256;
-        let bar = self.row_pos * 13 / 256 - scroll;
+        let scroll = (self.row_pos - 256).clamp(0, (SETUP_ROWS as i32 - 4) * 256) * ROW / 256;
+        let bar = self.row_pos * ROW / 256 - scroll;
         for i in 0..SETUP_ROWS {
-            let y = i as i32 * 13 - scroll;
-            if !(-12..52).contains(&y) {
+            let y = i as i32 * ROW - scroll;
+            if !(-ROW..FOOT).contains(&y) {
                 continue;
             }
             if i == 0 {
-                fb.text(&BOLD, "Wi-Fi", 5, y + 10, Left, true);
-                fb.text(&SMALL, self.wifi_word(), 118, y + 10, Right, true);
+                fb.text(&BOLD, "Wi-Fi", 5, y + 9, Left, true);
+                fb.text(&SMALL, self.wifi_word(), 118, y + 9, Right, true);
                 continue;
             }
             if i > SETTINGS.len() {
                 if i == SETTINGS.len() + 1 {
-                    fb.text(&BOLD, "Firmware", 5, y + 10, Left, true);
+                    fb.text(&BOLD, "Firmware", 5, y + 9, Left, true);
                     match self.news {
-                        News::New(v) => fb.text(&SMALL, format_args!("{} is out", Dots(v)), 118, y + 10, Right, true),
-                        _ => fb.text(&BOLD, ">", 118, y + 10, Right, true),
+                        News::New(v) => fb.text(&SMALL, format_args!("{} is out", Dots(v)), 118, y + 9, Right, true),
+                        _ => fb.text(&BOLD, ">", 118, y + 9, Right, true),
                     };
                     continue;
                 }
-                fb.text(&BOLD, "About this oven", 5, y + 10, Left, true);
-                fb.text(&BOLD, ">", 118, y + 10, Right, true);
+                fb.text(&BOLD, "About this oven", 5, y + 9, Left, true);
+                fb.text(&BOLD, ">", 118, y + 9, Right, true);
                 continue;
             }
             let i = setting(i);
             let v = self.settings[i];
-            fb.text(&SMALL, SETTINGS[i].name, 5, y + 10, Left, true);
+            fb.text(&SMALL, SETTINGS[i].name, 5, y + 9, Left, true);
             match i {
-                0 => fb.text(&BOLD, v, 118, y + 10, Right, true),
+                0 => fb.text(&BOLD, v, 118, y + 9, Right, true),
                 1 => fb.text(
                     &BOLD,
                     format_args!("{}.{} s", v / 10, v % 10),
                     118,
-                    y + 10,
+                    y + 9,
                     Right,
                     true,
                 ),
@@ -457,11 +509,11 @@ impl App {
                     &BOLD,
                     format_args!("{}.{:02}", v / 100, v % 100),
                     118,
-                    y + 10,
+                    y + 9,
                     Right,
                     true,
                 ),
-                UNIT => fb.text(&BOLD, if self.fahrenheit() { "Fahrenheit" } else { "Celsius" }, 118, y + 10, Right, true),
+                UNIT => fb.text(&BOLD, if self.fahrenheit() { "Fahrenheit" } else { "Celsius" }, 118, y + 9, Right, true),
                 _ => {
                     let q = (v - 100) * if self.fahrenheit() { 45 } else { 25 };
                     let sign = if q < 0 { "-" } else { "+" };
@@ -469,26 +521,26 @@ impl App {
                         &BOLD,
                         format_args!("{sign}{}.{:02}", q.abs() / 100, q.abs() % 100),
                         118,
-                        y + 10,
+                        y + 9,
                         Right,
                         true,
                     )
                 }
             };
         }
-        for y in bar..bar + 12 {
+        for y in bar..bar + ROW - 1 {
             for x in 1..122 {
-                if !((x == 1 || x == 121) && (y == bar || y == bar + 11)) {
+                if !((x == 1 || x == 121) && (y == bar || y == bar + ROW - 2)) {
                     fb.flip(x, y)
                 }
             }
         }
-        for y in 0..50 {
+        for y in 0..45 {
             fb.shade(126, y, 14)
         }
         fb.rect(
             125,
-            self.row_pos * 38 / ((SETUP_ROWS as i32 - 1) * 256),
+            self.row_pos * 33 / ((SETUP_ROWS as i32 - 1) * 256),
             3,
             12,
             true,
@@ -518,10 +570,10 @@ impl App {
         const X: i32 = 105;
         let new = matches!(self.news, News::New(_));
         stars(fb, self.now, 40, 26);
-        hills(fb, 52, 12, 9);
+        hills(fb, FOOT, 12, 9);
         // A new version hangs from a parachute until someone lets it land.
         let (sway, y) = match self.news {
-            News::Current => (0, 40),
+            News::Current => (0, 36),
             _ => (sin((self.now / 26) as i32) * 5 / 127, 25 + sin((self.now / 17) as i32) * 2 / 127),
         };
         let (x, top) = (X + sway, y - 15);
@@ -557,15 +609,10 @@ impl App {
             fb.label(&SMALL, "Wi-Fi board missing", 2, 36, Left);
         }
         if self.news == News::NotInstalled {
-            fb.label(&SMALL, "The web page says why.", 2, 47, Left);
+            fb.label(&SMALL, "The web page says why.", 2, 45, Left);
         }
-        keys(fb, [""; 4], "Back");
-        if self.can_check() {
-            fb.text(&SMALL, "Check", 2, 62, Left, true);
-        }
-        if new {
-            fb.text(&SMALL, "Install", 82, 62, Center, true);
-        }
+        let check = if self.can_check() { "Check" } else { "" };
+        keys(fb, [check, "", "", if new { "Install" } else { "" }], "Back");
     }
 
     fn about(&self, fb: &mut Fb) {
@@ -626,10 +673,10 @@ impl App {
             }
         }
         pins(fb, true);
-        fb.label(&BOLD, "open t962", 126, 12, Right);
-        fb.label(&SMALL, format_args!("version {}", Dots(self.version)), 126, 24, Right);
-        fb.label(&SMALL, "LPC2134", 126, 35, Right);
-        fb.label(&SMALL, "55 MHz, 16 KB", 126, 46, Right);
+        fb.label(&BOLD, "open t962", 126, 10, Right);
+        fb.label(&SMALL, format_args!("version {}", Dots(self.version)), 126, 21, Right);
+        fb.label(&SMALL, "LPC2134", 126, 31, Right);
+        fb.label(&SMALL, "55 MHz, 16 KB", 126, 41, Right);
         button(fb, "Back");
     }
 
@@ -697,7 +744,7 @@ impl App {
         };
         fb.label(&BOLD, phase, 2, 36, Left);
         fb.label(&BOLD, Clock(c.secs() - secs), 126, 9, Right);
-        fb.label(&SMALL, format_args!("aim {}{}", self.shown(goal_now), self.letter()), 126, 19, Right);
+        fb.label(&SMALL, format_args!("target {}{}", self.shown(goal_now), self.letter()), 126, 19, Right);
         button(fb, "Stop");
     }
 
@@ -762,10 +809,10 @@ impl App {
                 ["Unplug the oven if", "it keeps climbing."],
             ),
         };
-        fb.text(&BOLD, "Heater off", 43, 19, Left, true);
-        fb.text(&SMALL, a, 43, 30, Left, true);
-        fb.text(&SMALL, b[0], 43, 39, Left, true);
-        fb.text(&SMALL, b[1], 43, 48, Left, true);
+        fb.text(&BOLD, "Heater off", 43, 16, Left, true);
+        fb.text(&SMALL, a, 43, 26, Left, true);
+        fb.text(&SMALL, b[0], 43, 34, Left, true);
+        fb.text(&SMALL, b[1], 43, 42, Left, true);
         fb.degrees(&BOLD, self.temp_shown(), self.letter(), 10, 62, 54);
         button(fb, "OK");
     }

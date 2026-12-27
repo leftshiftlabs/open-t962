@@ -80,9 +80,13 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-34 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+35 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
 
-**Wi-Fi** is the first row in Settings, and F4 on the home screen. From there:
+**Keys** are drawn as small caps with their names, F1 to F4 and S, above what each one does, because the real keys are spread wider than the display. A key with no cap does nothing on that screen.
+
+**Menu** (F3 on the home screen) opens the settings.
+
+**Wi-Fi** is the first row in the menu, and F4 on the home screen. From there:
 
 1. **On** starts the radio.
 2. **Scan** lists networks. Pick one and type its password. Four keys each hold a group of letters, and each press narrows it, so any character takes at most four presses.
@@ -91,9 +95,9 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 **Password mode** starts on, with a 12 character password made at first start. It can be turned off, and that choice is kept. **New** makes another and signs everyone out, after a second press to confirm. The QR code signs a phone in without typing.
 
-**Degrees**, in Settings, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.
+**Degrees**, in the menu, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.
 
-**Firmware**, in Settings, shows the version on each chip and any new release. **Check** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
+**Firmware**, in the menu, shows the version on each chip and any new release. **Check** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
 
 ## 5. Profiles, the way process engineers do it
 
@@ -169,7 +173,7 @@ An update takes 14 seconds. (Measured) The bootloader also waits for a file when
 | | Used | Available |
 |---|---|---|
 | Bootloader | 6.2 KB | 8 KB |
-| App | 79 KB | 111 KB |
+| App | 80 KB | 111 KB |
 | RAM, static plus deepest stack | 14.6 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.

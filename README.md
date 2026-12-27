@@ -91,7 +91,7 @@ The web page asks for a password. The oven makes one up and shows it under **Pas
 
 ## Updates
 
-The oven checks for a new release once a day and tells you when there is one. Nothing is installed until you press the button, under **Settings, Firmware** on the oven or its web page. Both chips are updated together.
+The oven checks for a new release once a day and tells you when there is one. Nothing is installed until you press the button, under **Menu, Firmware** on the oven or **Settings** on its web page. Both chips are updated together.
 
 It's built so an update can't leave you with a dead oven:
 

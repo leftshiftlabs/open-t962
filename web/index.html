@@ -192,7 +192,7 @@ function stage(el, plan, live) {
 }
 const spark = t => { const m = Math.max(...t), n = t.length - 1; return `<svg viewBox="0 0 116 44" aria-hidden="true"><path d="M${t.map((v, i) => `${(i / n * 114 + 1).toFixed(1)} ${(42 - (v - 20) / (m - 20) * 38).toFixed(1)}`).join("L")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>` };
 
-/* Planned against measured, with the paste's window behind. */
+/* Planned against measured, with the paste's limits behind. */
 function plot(el, { plan, samples, step, melts, limits, drag }) {
   el.innerHTML = `<svg class="plot" role="img" aria-label="Temperature over time"></svg><div class="key">${plan?.length ? '<span class="planned"><i></i>Planned</span>' : ""}${samples ? "<span><i></i>Measured</span>" : ""}${limits ? '<span class="window"><i></i>Allowed peak</span>' : ""}</div>`;
   const svg = el.firstChild;
@@ -237,10 +237,10 @@ function plot(el, { plan, samples, step, melts, limits, drag }) {
 const fine = c => Math.abs(c.index) <= 100;
 const checked = (c, v) => c.unit === "°C" ? F ? deg(v) : tenth(v) : c.unit === "°C/s" ? rate(v) : v;
 const report = r => !r ? '<p class="soft">Pick a paste to check this curve against its data sheet.</p>' : `
-  <p class="score">${r.index} <span class="small ${r.within ? "good" : "bad"}">${r.within ? "Within the paste's window" : "Outside the paste's window"}</span></p>
+  <p class="score">${r.index} <span class="small ${r.within ? "good" : "bad"}">${r.within ? "Within the paste's limits" : "Outside the paste's limits"}</span></p>
   <p class="soft small">Process window index. 0 is dead center and 100 is the limit.</p>
   ${r.checks.map(c => `<div class="check"><span>${c.name}</span><div class="track"><i class="${fine(c) ? "" : "bad"}" style="left:${Math.max(-6, Math.min(106, (c.index + 100) / 2))}%"></i></div><output class="${fine(c) ? "" : "bad"}">${fine(c) ? "" : c.index > 0 ? "High, " : "Low, "}${checked(c, c.value)} ${F ? c.unit.replace("C", "F") : c.unit}</output><small><span>${checked(c, c.min)}</span><span>${checked(c, c.max)}</span></small></div>`).join("")}`;
-const score = r => r ? `<span class="mark ${r.within ? "good" : "bad"}" title="Process window index">${r.within ? "In window" : "Off window"}, ${r.index}</span>` : '<span class="soft">No paste</span>';
+const score = r => r ? `<span class="mark ${r.within ? "good" : "bad"}" title="Process window index">${r.within ? "Within limits" : "Outside limits"}, ${r.index}</span>` : '<span class="soft">No paste</span>';
 
 const STATES = { offline: "The oven isn't answering", idle: "Ready", reflow: "Reflow", bake: "Baking", cooling: "Hot, cooling down", fault: "Fault", updating: "Updating" };
 function phase() {
@@ -315,8 +315,8 @@ const pages = {
       <label class="tick"><input type="checkbox" id="auto" ${up.automatic ? "checked" : ""}> Check for new versions once a day</label>
       <details><summary>Install from a file</summary><p class="soft small" style="margin:10px 0">Drop a file for either chip here and it goes to the right place.</p>
       <div class="drop" id="drop"><input type="file" id="file" accept=".bin,.t962" aria-label="Firmware file"><button id="install" disabled>Install</button><p id="upsay" role="status"></p></div></details></section></div>
-      <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, open Settings, then Wi-Fi, on the oven.</p></section>
-      <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, under Pass on the oven's Wi-Fi page.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
+      <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, press F4 on the oven.</p></section>
+      <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, on the oven: press F4 for Wi-Fi, then F4 again for Pass.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
       <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">An assistant that speaks MCP can plan profiles, start runs and read the results. Give it this address${access.password ? " and the web password as <code>X-Api-Key</code>" : ""}:</p><p style="margin-top:8px"><code>http://${wifi.state === "online" ? wifi.address : "t962.local"}/mcp</code></p><p class="soft small" style="margin-top:8px">It can switch the heater on, so stay near the oven when you use one.</p></section></div></div>`;
     if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
@@ -442,7 +442,7 @@ async function showRun(id) {
 function gate() {
   if ($("gate")) return;
   tickPage = null; $("nav").hidden = true;
-  main.innerHTML = `<form class="gate" id="gate"><h1>Sign in to the oven</h1><p>On the oven, open Settings, Wi-Fi, then Pass. The password is on the screen.</p><label>Password<input name="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required autofocus></label><button class="main big">Sign in</button></form>`;
+  main.innerHTML = `<form class="gate" id="gate"><h1>Sign in to the oven</h1><p>On the oven, press F4 for Wi-Fi, then F4 again for Pass. The password is on the screen.</p><label>Password<input name="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required autofocus></label><button class="main big">Sign in</button></form>`;
   $("gate").onsubmit = attempt(async e => { await api("POST", "/login", { password: e.target.password.value }); start() });
 }
 async function setup(w) {
