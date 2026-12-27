@@ -3,7 +3,7 @@ use crate::{Paste, Profile, plan, report};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 use serde_json::{Value, json};
-use t962_link::{Activity, Fault, NetState, Refusal, ToOven};
+use t962_link::{Activity, Fault, NetState, Refusal, ToOven, UNIT};
 
 /// The parts of an HTTP request that matter here. Missing headers are empty.
 #[derive(Clone, Copy, Default)]
@@ -481,6 +481,20 @@ impl Hub {
                     return no(400, "Send an object of settings.");
                 };
                 for (k, v) in v {
+                    if k == "fahrenheit" {
+                        let Some(f) = v.as_bool() else {
+                            return no(422, "fahrenheit is true or false.");
+                        };
+                        if self.fahrenheit.is_none() {
+                            return no(409, "Update the oven's firmware to use Fahrenheit.");
+                        }
+                        self.tell(ToOven::Setting {
+                            index: UNIT as u8,
+                            value: f as i16,
+                        })?;
+                        self.fahrenheit = Some(f);
+                        continue;
+                    }
                     let i = SETTINGS.iter().position(|s| s.0 == k);
                     let (Some(i), Some(v)) = (i, v.as_f64()) else {
                         return no(422, format!("There's no setting called {k}."));
@@ -590,6 +604,7 @@ impl Hub {
             let x = (raw as f32 + from) * scale * 100.0;
             v[*name] = json!((x + if x < 0.0 { -0.5 } else { 0.5 }) as i32 as f64 / 100.0);
         }
+        v["fahrenheit"] = json!(self.fahrenheit);
         v
     }
 
@@ -631,6 +646,7 @@ impl Hub {
             "temp": tenth(s.temp10),
             "sensors": [tenth(s.left10), tenth(s.right10)],
             "aim": s.aim,
+            "fahrenheit": self.fahrenheit,
             "elapsed": s.elapsed,
             "total": s.total,
             "heat": s.heat,

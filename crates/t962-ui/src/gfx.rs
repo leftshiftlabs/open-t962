@@ -211,13 +211,16 @@ impl Fb {
         end
     }
 
-    /// Number followed by a drawn degree ring.
-    pub fn degrees(&mut self, f: &FontRenderer, n: i32, x: i32, y: i32, top: i32, big: bool) {
+    /// Number followed by a drawn degree ring and the unit.
+    pub fn degrees(&mut self, f: &FontRenderer, n: i32, unit: char, x: i32, y: i32, top: i32) {
+        let big = y - top > 20;
         let mut mask = Fb::new();
         let e = mask.text(f, n, x, y, Align::Left, true);
         let (r, cx) = if big { (3, e + 5) } else { (2, e + 3) };
         mask.disc(cx, top + r, r, true);
         mask.disc(cx, top + r, r - if big { 2 } else { 1 }, false);
+        let font = if big { &BOLD } else { &SMALL };
+        mask.text(font, unit, cx + r + 2, top + if big { 9 } else { 7 }, Align::Left, true);
         self.stamp(&mask);
     }
 

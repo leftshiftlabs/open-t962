@@ -22,7 +22,7 @@ const FRAME_MS: u32 = 40;
 const ROOM: i32 = 200;
 
 /// Settings 2 to 5 correct the sensors: gain in percent, offset in quarter degrees from 100.
-fn degrees(raw: [u32; 2], settings: &[i32; 6]) -> [i32; 2] {
+fn degrees(raw: [u32; 2], settings: &[i32]) -> [i32; 2] {
     let side = |raw: u32, s: &[i32]| ROOM + raw as i32 * s[0] / 100 + (s[1] - 100) * 5 / 2;
     [side(raw[0], &settings[2..4]), side(raw[1], &settings[4..6])]
 }

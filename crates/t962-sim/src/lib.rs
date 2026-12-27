@@ -74,10 +74,11 @@ pub fn visit(name: &str) -> World {
         "Edit" => go(&mut w, &[F2, F1, F3], 0),
         "Bake" => go(&mut w, &[F1], 0),
         "Baking" => go(&mut w, &[F1, S], 1_900_000),
+        "Bake in Fahrenheit" => go(&mut w, &[F3, F2, F4, S, F1, F2], 0),
         "Settings" => go(&mut w, &[F3, F2], 0),
         "About" => {
             go(&mut w, &[F3], 0);
-            go(&mut w, &[F2; 8], 0);
+            go(&mut w, &[F2; 9], 0);
             go(&mut w, &[F4], 0)
         }
         "Preheat" => go(&mut w, &[S], 95_000),
@@ -145,7 +146,7 @@ pub fn visit(name: &str) -> World {
                 w.released = Some([0, 9, 0])
             }
             go(&mut w, &[F3], 0);
-            go(&mut w, &[F2; 7], 0);
+            go(&mut w, &[F2; 8], 0);
             go(&mut w, &[F4, F1], 0);
             settle(&mut w, 2000);
             if name == "Firmware not installed" {
@@ -161,13 +162,14 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 33] = [
+pub const VIEWS: [&str; 34] = [
     "Boot",
     "Home",
     "Curves",
     "Edit",
     "Bake",
     "Baking",
+    "Bake in Fahrenheit",
     "Settings",
     "About",
     "Preheat",

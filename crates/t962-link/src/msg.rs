@@ -10,6 +10,8 @@ pub const MAX_TEMP: u16 = 300;
 /// Curves the oven keeps for use without Wi-Fi, besides the built-in ones.
 pub const SLOTS: usize = 6;
 pub const SETTINGS: usize = 6;
+/// Index in [`ToOven::Setting`] of the unit on show, 0 for °C and 1 for °F.
+pub const UNIT: usize = SETTINGS;
 
 pub type Version = [u8; 3];
 
@@ -112,6 +114,8 @@ pub enum FromOven {
     CheckUpdate,
     /// Install the release that was found, on both chips.
     InstallUpdate,
+    /// Whether the panel shows °F. Every temperature in a message is in °C.
+    Fahrenheit(bool),
 }
 
 /// What the Wi-Fi board knows about new releases.

@@ -16,7 +16,8 @@ const TOOLS: &str = include_str!("../tools.json");
 const META: &str = "io.modelcontextprotocol/";
 
 const GUIDE: &str = "Controls a T-962 reflow oven: solder pastes, reflow profiles, runs and their records. \
-Temperatures are in °C and times in seconds. A profile is built for a paste from a recipe, and its report scores it \
+Temperatures are always in °C and times in seconds. If `fahrenheit` is true in the status, the person reads °F, so \
+convert what you tell them. A profile is built for a paste from a recipe, and its report scores it \
 against the paste's data sheet. The oven has a mains heater. Never start it unless the person has just said they are \
 next to it and ready. `stop` is always safe.";
 

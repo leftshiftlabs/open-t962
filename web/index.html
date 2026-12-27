@@ -142,7 +142,16 @@ async function api(method, path, body) {
   if (!r.ok) throw new Error(v.error || "That didn't work.");
   return v;
 }
-const attempt = f => async e => { e?.preventDefault?.(); try { await f(e) } catch (x) { if (x.message) say(x.message) } };
+const attempt = f => async e => { e?.preventDefault?.(); try { await f(e) } catch (x) { if (x.message) say(words(x.message)) } };
+
+/* The API speaks °C. These turn it into what the person reads, and back. */
+let F = store.get("fahrenheit") === "true";
+const two = v => Math.round(v * 100) / 100, unit = () => F ? "°F" : "°C";
+const toC = f => F ? two((f - 32) / 1.8) : f, perC = v => F ? two(v / 1.8) : v;
+const deg = c => { if (!F) return Math.round(c); const f = Math.round(c * 1.8 + 32), five = Math.round(f / 5) * 5; return Number.isInteger(c) && Math.round((five - 32) / 1.8) === c ? five : f };
+const rate = v => F ? Math.round(v * 18) / 10 : v, tenth = v => Math.round(v * 10) / 10;
+const words = t => t.replace(/(\d+(?:\.\d+)?)(?: (to|and) (\d+(?:\.\d+)?))? °C( per second)?/g, (all, a, w, b, per) => F ? `${(per ? rate : deg)(+a)}${b ? ` ${w} ${(per ? rate : deg)(+b)}` : ""} °F${per || ""}` : all);
+const typed = (i, back) => i.value === i.defaultValue ? +i.dataset.c : back(+i.value);
 const paste = id => pastes.find(p => p.id === id);
 const library = async () => { [profiles, pastes] = await Promise.all([api("GET", "/profiles"), api("GET", "/pastes")]) };
 
@@ -188,30 +197,31 @@ function plot(el, { plan, samples, step, melts, limits, drag }) {
   el.innerHTML = `<svg class="plot" role="img" aria-label="Temperature over time"></svg><div class="key">${plan?.length ? '<span class="planned"><i></i>Planned</span>' : ""}${samples ? "<span><i></i>Measured</span>" : ""}${limits ? '<span class="window"><i></i>Allowed peak</span>' : ""}</div>`;
   const svg = el.firstChild;
   const draw = () => {
-    const W = svg.clientWidth, H = svg.clientHeight, L = 40, B = 26, all = [...(plan || []), ...(samples || []), limits?.peak.max || 0];
-    const total = Math.max((plan?.length - 1) * 10 || 0, (samples?.length - 1) * step || 0, 60), top = Math.ceil((Math.max(...all) + 8) / 50) * 50;
+    const W = svg.clientWidth, H = svg.clientHeight, L = 52, B = 26, all = [...(plan || []), ...(samples || []), limits?.peak.max || 0];
+    const total = Math.max((plan?.length - 1) * 10 || 0, (samples?.length - 1) * step || 0, 60), gap = F ? 100 : 50, top = toC(Math.ceil(deg(Math.max(...all) + 8) / gap) * gap);
     const X = t => L + t / total * (W - L - 8), Y = v => H - B - v / top * (H - B - 10);
     const line = (a, st) => "M" + a.map((v, i) => `${X(i * st).toFixed(1)} ${Y(v).toFixed(1)}`).join("L");
     let s = limits ? `<rect x="${L}" width="${W - L - 8}" y="${Y(limits.peak.max)}" height="${Y(limits.peak.min) - Y(limits.peak.max)}" fill="var(--track)"/>` : "";
-    for (let v = 0; v <= top; v += 50) s += `<path d="M${L} ${Y(v)}H${W - 8}" stroke="var(--line)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    s += `<path d="M${L} ${Y(0)}H${W - 8}" stroke="var(--line)"/>`;
+    for (let v = F ? 100 : 0; toC(v) <= top + .01; v += gap) s += `<path d="M${L} ${Y(toC(v))}H${W - 8}" stroke="var(--line)"/><text x="${L - 8}" y="${Y(toC(v)) + 4}" text-anchor="end">${v}${toC(v + gap) > top + .01 ? " " + unit() : ""}</text>`;
     const every = [60, 120, 300, 600, 1200].find(e => total / e < W / 62) || 1800;
     for (let t = 0; X(t) < W - 44; t += every) s += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${t / 60}</text>`;
     s += `<text x="${W - 8}" y="${H - 6}" text-anchor="end">min</text>`;
-    if (melts) s += `<path d="M${L} ${Y(melts)}H${W - 8}" stroke="var(--soft)" stroke-width="1"/><text x="${L + 6}" y="${Y(melts) - 6}">Melts at ${melts} °C</text>`;
+    if (melts) s += `<path d="M${L} ${Y(melts)}H${W - 8}" stroke="var(--soft)" stroke-width="1"/><text x="${L + 6}" y="${Y(melts) - 6}">Melts at ${deg(melts)} ${unit()}</text>`;
     if (plan?.length) s += `<path d="${line(plan, 10)}" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="${drag || samples ? "6 5" : "6 5"}"/>`;
     if (samples?.length) s += `<path d="${line(samples, step)}" fill="none" stroke="var(--act)" stroke-width="2.5" stroke-linejoin="round"/>`;
-    if (drag) s += plan.map((v, i) => `<circle class="pt" data-i="${i}" tabindex="0" role="slider" aria-label="${clock(i * 10)}" aria-valuemin="20" aria-valuemax="300" aria-valuenow="${v}" cx="${X(i * 10)}" cy="${Y(v)}" r="6"/>`).join("");
+    if (drag) s += plan.map((v, i) => `<circle class="pt" data-i="${i}" tabindex="0" role="slider" aria-label="${clock(i * 10)}" aria-valuemin="${deg(20)}" aria-valuemax="${deg(300)}" aria-valuenow="${deg(v)}" cx="${X(i * 10)}" cy="${Y(v)}" r="6"/>`).join("");
     svg.innerHTML = s + `<g id="cross"></g>`;
     let held = -1;
     const cross = svg.lastChild, tip = el.querySelector(".tip") || el.appendChild(Object.assign(document.createElement("div"), { className: "tip", hidden: true }));
     svg.onpointermove = e => {
       const r = svg.getBoundingClientRect(), t = Math.max(0, Math.min(total, (e.clientX - r.left - L) / (W - L - 8) * total));
       if (held >= 0) { plan[held] = Math.round(Math.max(20, Math.min(300, (H - B - (e.clientY - r.top)) / (H - B - 10) * top))); drag(plan); const p = svg.querySelector(`[data-i="${held}"]`); p.setAttribute("cy", Y(plan[held])); svg.querySelector("[stroke-dasharray]").setAttribute("d", line(plan, 10)) }
-      const T = held >= 0 ? held * 10 : t, words = [clock(T)];
-      if (plan?.length && T <= (plan.length - 1) * 10) words.push(`planned ${Math.round(at(plan, 10, T))} °C`);
-      if (samples?.length && T <= (samples.length - 1) * step) words.push(`measured ${at(samples, step, T).toFixed(1)} °C`);
+      const T = held >= 0 ? held * 10 : t, says = [clock(T)];
+      if (plan?.length && T <= (plan.length - 1) * 10) says.push(`planned ${deg(at(plan, 10, T))} ${unit()}`);
+      if (samples?.length && T <= (samples.length - 1) * step) says.push(`measured ${F ? deg(at(samples, step, T)) : at(samples, step, T).toFixed(1)} ${unit()}`);
       cross.innerHTML = `<path d="M${X(T)} 10V${H - B}" stroke="var(--soft)"/>`;
-      tip.hidden = false; tip.textContent = words.join(", "); tip.style.top = "14px";
+      tip.hidden = false; tip.textContent = says.join(", "); tip.style.top = "14px";
       tip.style.left = Math.min(X(T) + 26, el.clientWidth - tip.offsetWidth - 8) + "px";
     };
     svg.onpointerleave = () => { if (held < 0) { tip.hidden = true; cross.innerHTML = "" } };
@@ -225,10 +235,11 @@ function plot(el, { plan, samples, step, melts, limits, drag }) {
   new ResizeObserver(() => { if (svg.isConnected && svg.clientWidth) draw() }).observe(el);
 }
 const fine = c => Math.abs(c.index) <= 100;
+const checked = (c, v) => c.unit === "°C" ? F ? deg(v) : tenth(v) : c.unit === "°C/s" ? rate(v) : v;
 const report = r => !r ? '<p class="soft">Pick a paste to check this curve against its data sheet.</p>' : `
   <p class="score">${r.index} <span class="small ${r.within ? "good" : "bad"}">${r.within ? "Within the paste's window" : "Outside the paste's window"}</span></p>
   <p class="soft small">Process window index. 0 is dead center and 100 is the limit.</p>
-  ${r.checks.map(c => `<div class="check"><span>${c.name}</span><div class="track"><i class="${fine(c) ? "" : "bad"}" style="left:${Math.max(-6, Math.min(106, (c.index + 100) / 2))}%"></i></div><output class="${fine(c) ? "" : "bad"}">${fine(c) ? "" : c.index > 0 ? "High, " : "Low, "}${c.value} ${c.unit}</output><small><span>${c.min}</span><span>${c.max}</span></small></div>`).join("")}`;
+  ${r.checks.map(c => `<div class="check"><span>${c.name}</span><div class="track"><i class="${fine(c) ? "" : "bad"}" style="left:${Math.max(-6, Math.min(106, (c.index + 100) / 2))}%"></i></div><output class="${fine(c) ? "" : "bad"}">${fine(c) ? "" : c.index > 0 ? "High, " : "Low, "}${checked(c, c.value)} ${F ? c.unit.replace("C", "F") : c.unit}</output><small><span>${checked(c, c.min)}</span><span>${checked(c, c.max)}</span></small></div>`).join("")}`;
 const score = r => r ? `<span class="mark ${r.within ? "good" : "bad"}" title="Process window index">${r.within ? "In window" : "Off window"}, ${r.index}</span>` : '<span class="soft">No paste</span>';
 
 const STATES = { offline: "The oven isn't answering", idle: "Ready", reflow: "Reflow", bake: "Baking", cooling: "Hot, cooling down", fault: "Fault", updating: "Updating" };
@@ -245,19 +256,19 @@ const pages = {
     if (!profiles.some(p => p.id === chosen)) chosen = profiles[0]?.id;
     main.innerHTML = `<div id="fault"></div><div class="stage" id="stage"><canvas></canvas><svg></svg><div class="over"><div><div class="temp" id="temp"></div><div class="state" id="state"></div></div><div class="right" id="right"></div></div></div>
       <div class="go" id="go"></div>
-      <div class="two" id="idle"><section><h2>Reflow a board</h2><div class="list" style="margin-top:12px">${profiles.map(p => `<label class="row pick"><input type="radio" name="p" value="${p.id}" ${p.id === chosen ? "checked" : ""}>${spark(p.temps)}<span><strong>${esc(p.name)}</strong><span class="soft small">${esc(paste(p.paste)?.name || "No paste")}, peak ${Math.max(...p.temps)} °C, ${clock((p.temps.length - 1) * 10)}</span></span>${score(p.report)}</label>`).join("")}</div></section>
-      <form id="bake"><h2>Hold a temperature</h2><p class="soft small" style="margin:4px 0 14px">To dry parts or cure epoxy. The time starts once the oven is hot.</p><div class="fields"><label>Temperature, °C<input name="temp" type="number" min="30" max="300" value="120" required></label><label>Minutes<input name="minutes" type="number" min="1" max="95" value="60" required></label></div><div class="acts"><button>Start bake</button></div></form></div>`;
+      <div class="two" id="idle"><section><h2>Reflow a board</h2><div class="list" style="margin-top:12px">${profiles.map(p => `<label class="row pick"><input type="radio" name="p" value="${p.id}" ${p.id === chosen ? "checked" : ""}>${spark(p.temps)}<span><strong>${esc(p.name)}</strong><span class="soft small">${esc(paste(p.paste)?.name || "No paste")}, peak ${deg(Math.max(...p.temps))} ${unit()}, ${clock((p.temps.length - 1) * 10)}</span></span>${score(p.report)}</label>`).join("")}</div></section>
+      <form id="bake"><h2>Hold a temperature</h2><p class="soft small" style="margin:4px 0 14px">To dry parts or cure epoxy. The time starts once the oven is hot.</p><div class="fields"><label>Temperature, ${unit()}<input name="temp" type="number" ${F ? 'min="90" max="570" step="5" value="250"' : 'min="30" max="300" value="120"'} required></label><label>Minutes<input name="minutes" type="number" min="1" max="95" value="60" required></label></div><div class="acts"><button>Start bake</button></div></form></div>`;
     main.querySelectorAll("[name=p]").forEach(i => i.onchange = () => { chosen = +i.value; store.set("profile", chosen); drawn = ""; tick() });
-    $("bake").onsubmit = attempt(async e => { const f = new FormData(e.target); await api("POST", "/bake", { temp: +f.get("temp"), minutes: +f.get("minutes") }); say("Starting"); await poll() });
+    $("bake").onsubmit = attempt(async e => { const f = new FormData(e.target); await api("POST", "/bake", { temp: Math.round(toC(+f.get("temp"))), minutes: +f.get("minutes") }); say("Starting"); await poll() });
     let drawn = "", last = 0;
     const tick = () => {
       const s = status, p = profiles.find(p => p.id === chosen), on = ["reflow", "bake"].includes(s.activity);
-      $("temp").innerHTML = s.online ? `${Math.round(s.temp)}<sup>°C</sup>` : "";
+      $("temp").innerHTML = s.online ? `${F ? Math.round(s.temp * 1.8 + 32) : Math.round(s.temp)}<sup>${unit()}</sup>` : "";
       $("state").textContent = s.starting ? "Starting" : phase();
-      $("right").innerHTML = !on ? p && s.activity !== "fault" ? `<strong>${esc(p.name)}</strong>${clock((p.temps.length - 1) * 10)}, peak ${Math.max(...p.temps)} °C` : "" : `<strong>${clock(Math.max(0, s.total - s.elapsed))}</strong>left, aiming for ${s.aim} °C`;
+      $("right").innerHTML = !on ? p && s.activity !== "fault" ? `<strong>${esc(p.name)}</strong>${clock((p.temps.length - 1) * 10)}, peak ${deg(Math.max(...p.temps))} ${unit()}` : "" : `<strong>${clock(Math.max(0, s.total - s.elapsed))}</strong>left, aiming for ${deg(s.aim)} ${unit()}`;
       $("fault").innerHTML = s.fault ? `<p class="fault"><b>Heater off.</b> ${esc(s.fault)} Then press S on the oven.</p>` : "";
       $("idle").hidden = on;
-      const go = on ? `<button class="big stop" id="stop">Stop</button><p>${esc(s.run?.name || "")}<br><span class="soft small">Heater ${s.heat}%, fan ${s.fan}%, sensors ${s.sensors?.join(" and ")} °C</span></p>` : `<button class="big main" id="start" ${!s.online || s.starting || !p || !["idle", "cooling"].includes(s.activity) ? "disabled" : ""}>Start ${esc(p?.name || "")}</button><p class="soft">${!s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : "Put the board in and shut the drawer first."}</p>`;
+      const go = on ? `<button class="big stop" id="stop">Stop</button><p>${esc(words(s.run?.name || ""))}<br><span class="soft small">Heater ${s.heat}%, fan ${s.fan}%, sensors ${s.sensors?.map(t => F ? Math.round(t * 1.8 + 32) : t).join(" and ")} ${unit()}</span></p>` : `<button class="big main" id="start" ${!s.online || s.starting || !p || !["idle", "cooling"].includes(s.activity) ? "disabled" : ""}>Start ${esc(p?.name || "")}</button><p class="soft">${!s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : "Put the board in and shut the drawer first."}</p>`;
       if ($("go").dataset.html !== go) {
         $("go").dataset.html = go; $("go").innerHTML = go;
         if ($("start")) $("start").onclick = attempt(async () => { await api("POST", "/start", { profile: chosen }); await poll() });
@@ -276,14 +287,14 @@ const pages = {
   async profiles(id) {
     await library();
     if (id) return edit(id);
-    main.innerHTML = `<div class="head"><h1>Profiles</h1><a class="btn" href="#profiles/new">New profile</a></div><div class="list">${profiles.map(p => `<a class="row prow" href="#profiles/${p.id}">${spark(p.temps)}<span><strong>${esc(p.name)}</strong><span class="soft small">${esc(paste(p.paste)?.name || "No paste")}, peak ${Math.max(...p.temps)} °C, ${clock((p.temps.length - 1) * 10)}</span></span>${score(p.report)}<span class="soft small">${p.onOven ? "On the oven" : ""}</span></a>`).join("")}</div>
+    main.innerHTML = `<div class="head"><h1>Profiles</h1><a class="btn" href="#profiles/new">New profile</a></div><div class="list">${profiles.map(p => `<a class="row prow" href="#profiles/${p.id}">${spark(p.temps)}<span><strong>${esc(p.name)}</strong><span class="soft small">${esc(paste(p.paste)?.name || "No paste")}, peak ${deg(Math.max(...p.temps))} ${unit()}, ${clock((p.temps.length - 1) * 10)}</span></span>${score(p.report)}<span class="soft small">${p.onOven ? "On the oven" : ""}</span></a>`).join("")}</div>
       <p class="soft small" style="padding-top:16px">Profiles marked "On the oven" are in its own list and work without Wi-Fi.</p>`;
   },
 
   async pastes(id) {
     await library();
     if (id) return editPaste(id);
-    main.innerHTML = `<div class="head"><h1>Solder pastes</h1><a class="btn" href="#pastes/new">New paste</a></div><div class="list">${pastes.map(p => `<a class="row rrow" href="#pastes/${p.id}"><span><strong>${esc(p.name)}</strong><span class="soft small">${esc(p.alloy)}</span></span><span>Melts at ${p.meltsAt} °C</span><span class="soft">Peak ${p.limits.peak.min} to ${p.limits.peak.max} °C</span></a>`).join("")}</div><p class="soft small" style="padding-top:16px">Each paste holds the limits from its data sheet. Profiles and finished runs are checked against them.</p>`;
+    main.innerHTML = `<div class="head"><h1>Solder pastes</h1><a class="btn" href="#pastes/new">New paste</a></div><div class="list">${pastes.map(p => `<a class="row rrow" href="#pastes/${p.id}"><span><strong>${esc(p.name)}</strong><span class="soft small">${esc(p.alloy)}</span></span><span>Melts at ${deg(p.meltsAt)} ${unit()}</span><span class="soft">Peak ${deg(p.limits.peak.min)} to ${deg(p.limits.peak.max)} ${unit()}</span></a>`).join("")}</div><p class="soft small" style="padding-top:16px">Each paste holds the limits from its data sheet. Profiles and finished runs are checked against them.</p>`;
   },
 
   async runs(id) {
@@ -291,15 +302,15 @@ const pages = {
     const runs = await api("GET", "/runs");
     const when = r => r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : `Run ${r.id}`;
     const ends = { finished: "Finished", stopped: "Stopped", fault: "Fault", lost: "Lost contact" };
-    main.innerHTML = `<div class="head"><h1>Runs</h1></div>${runs.length ? `<div class="list">${runs.map(r => `<a class="row rrow" href="#runs/${r.id}"><span><strong>${esc(r.name)}</strong><span class="soft small">${when(r)}${r.notes ? ", " + esc(r.notes) : ""}</span></span><span>${ends[r.result]}, ${clock(r.seconds)}</span>${r.report ? score(r.report) : "<span></span>"}</a>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
+    main.innerHTML = `<div class="head"><h1>Runs</h1></div>${runs.length ? `<div class="list">${runs.map(r => `<a class="row rrow" href="#runs/${r.id}"><span><strong>${esc(words(r.name))}</strong><span class="soft small">${when(r)}${r.notes ? ", " + esc(r.notes) : ""}</span></span><span>${ends[r.result]}, ${clock(r.seconds)}</span>${r.report ? score(r.report) : "<span></span>"}</a>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
   },
 
   async settings() {
     const [wifi, access, up] = await Promise.all([api("GET", "/wifi"), api("GET", "/access"), api("GET", "/updates")]);
     const s = await api("GET", "/settings").catch(() => null);
-    const F = [["leftGain", "Left sensor gain", .1, 1.9, .01], ["rightGain", "Right sensor gain", .1, 1.9, .01], ["leftOffset", "Left sensor offset, °C", -25, 25, .25], ["rightOffset", "Right sensor offset, °C", -25, 25, .25], ["fanMinimum", "Slowest fan, 0 to 254", 0, 254, 1], ["finishBeep", "Beep when done, seconds", 0, 25.4, .1]];
+    const rows = [["leftGain", "Left sensor gain", .1, 1.9, .01], ["rightGain", "Right sensor gain", .1, 1.9, .01], ["leftOffset", `Left sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["rightOffset", `Right sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["fanMinimum", "Slowest fan, 0 to 254", 0, 254, 1], ["finishBeep", "Beep when done, seconds", 0, 25.4, .1]];
     main.innerHTML = `<div class="head"><h1>Settings</h1></div><div class="two"><div>
-      <form id="oven"><h2>Oven</h2>${s ? `<div class="fields" style="margin-top:12px">${F.map(([k, n, a, b, st]) => `<label>${n}<input name="${k}" type="number" min="${a}" max="${b}" step="${st}" value="${s[k]}" required></label>`).join("")}</div><div class="acts"><button>Save settings</button></div>` : '<p class="soft">The oven isn\'t answering.</p>'}</form>
+      <form id="oven"><h2>Oven</h2>${s ? `<div class="fields" style="margin-top:12px">${s.fahrenheit == null ? "" : `<label class="wide">Show temperatures in<select name="fahrenheit"><option value="false">Celsius</option><option value="true" ${s.fahrenheit ? "selected" : ""}>Fahrenheit</option></select></label>`}${rows.map(([k, n, a, b, st]) => `<label>${n}<input name="${k}" type="number" min="${a}" max="${b}" step="${st}" data-c="${s[k]}" value="${k.endsWith("Offset") ? rate(s[k]) : s[k]}" required></label>`).join("")}</div><div class="acts"><button>Save settings</button></div>` : '<p class="soft">The oven isn\'t answering.</p>'}</form>
       <section style="margin-top:40px"><h2>Firmware</h2><div id="fw"></div>
       <label class="tick"><input type="checkbox" id="auto" ${up.automatic ? "checked" : ""}> Look for new versions once a day</label>
       <details><summary>Install from a file</summary><p class="soft small" style="margin:10px 0">Drop a file for either chip here and it goes to the right place.</p>
@@ -308,7 +319,7 @@ const pages = {
       <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, under Lock on the oven's Wi-Fi page.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
       <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">An assistant that speaks MCP can plan profiles, start runs and read the results. Give it this address${access.password ? " and the web password as <code>X-Api-Key</code>" : ""}:</p><p style="margin-top:8px"><code>http://${wifi.state === "online" ? wifi.address : "t962.local"}/mcp</code></p><p class="soft small" style="margin-top:8px">It can switch the heater on, so stay near the oven when you use one.</p></section></div></div>`;
-    if (s) $("oven").onsubmit = attempt(async e => { await api("PATCH", "/settings", Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, +v]))); say("Settings saved") });
+    if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
     if ($("out")) $("out").onclick = attempt(async () => { await api("POST", "/logout"); gate() });
     let file = null;
     const take = f => { file = f; $("install").disabled = !f; $("upsay").textContent = f ? `${f.name}, ${Math.round(f.size / 1024)} KB` : "" };
@@ -365,6 +376,7 @@ function edit(id) {
   const from = old || profiles.find(p => p.id === copy), p = from ? structuredClone(from) : { name: "", paste: pastes[0]?.id, recipe: FRESH, temps: [], notes: "" };
   if (!old) { p.id = 0; p.onOven = false; if (from) p.name = (p.name.slice(0, 11) + " copy") }
   const get = k => k.split(".").reduce((o, k) => o[k], p.recipe), set = (k, v) => { const [a, b] = k.split("."); if (b) p.recipe[a][b] = v; else p.recipe[a] = v };
+  const show = (u, v) => u === "°C" ? deg(v) : u === "°C/s" ? tenth(rate(v)) : v, back = (u, v) => u === "°C" ? toC(v) : u === "°C/s" ? perC(v) : v;
   main.innerHTML = `<div class="head"><h1>${old ? esc(p.name) : "New profile"}</h1><a href="#profiles">All profiles</a></div><form id="form" class="two"><div><div class="sheet" id="plot"></div><div id="shape" style="padding-top:22px"></div></div>
     <div><div class="fields"><label>Name<input name="name" maxlength="16" required value="${esc(p.name)}"></label><label>Paste<select name="paste"><option value="">None</option>${pastes.map(q => `<option value="${q.id}" ${q.id === p.paste ? "selected" : ""}>${esc(q.name)}</option>`).join("")}</select></label></div>
     <div id="report" style="padding-top:22px"></div><label style="margin-top:18px">Notes<textarea name="notes" maxlength="400">${esc(p.notes)}</textarea></label>
@@ -380,13 +392,13 @@ function edit(id) {
       const q = paste(+form.paste.value);
       plot($("plot"), { plan: r.temps, melts: q?.meltsAt, limits: q?.limits, drag: p.recipe ? null : (t, done) => { p.temps = t; if (done) later() } });
       $("report").innerHTML = report(r.report);
-    } catch (x) { if (n === seq && $("report")) $("report").innerHTML = `<p class="bad">${esc(x.message)}</p>` }
+    } catch (x) { if (n === seq && $("report")) $("report").innerHTML = `<p class="bad">${esc(words(x.message))}</p>` }
   };
   const later = () => { clearTimeout(wait); wait = setTimeout(preview, 120) };
   const shape = () => {
-    $("shape").innerHTML = p.recipe ? `<div class="fields">${DIALS.map(([k, n, u, a, b, s]) => `<div class="dial"><span>${n}, ${u}</span><input type="range" aria-label="${n}" data-k="${k}" min="${a}" max="${b}" step="${s}" value="${get(k)}"><input type="number" aria-label="${n}, ${u}" data-k="${k}" min="${a}" max="${b}" step="${s}" value="${get(k)}"></div>`).join("")}</div><div class="acts"><button type="button" id="hand">Draw it by hand</button></div>`
+    $("shape").innerHTML = p.recipe ? `<div class="fields">${DIALS.map(([k, n, u, a, b, s]) => { const name = `${n}, ${F ? u.replace("C", "F") : u}`, nums = `data-k="${k}" data-u="${u}" min="${show(u, a)}" max="${show(u, b)}" step="${s}" value="${show(u, get(k))}"`; return `<div class="dial"><span>${name}</span><input type="range" aria-label="${n}" ${nums}><input type="number" aria-label="${name}" ${nums}></div>` }).join("")}</div><div class="acts"><button type="button" id="hand">Draw it by hand</button></div>`
       : `<p class="soft small">Drag the points, or select one and use the arrow keys. There's one every 10 seconds.</p><div class="acts"><button type="button" id="more">Add 10 seconds</button><button type="button" id="less">Remove 10 seconds</button><button type="button" id="dials" class="plain">Start over with sliders</button></div>`;
-    $("shape").querySelectorAll("[data-k]").forEach(i => i.oninput = () => { if (!i.checkValidity() || i.value === "") return; set(i.dataset.k, +i.value); $("shape").querySelectorAll(`[data-k="${i.dataset.k}"]`).forEach(o => { if (o !== i) o.value = i.value }); later() });
+    $("shape").querySelectorAll("[data-k]").forEach(i => i.oninput = () => { if (!i.checkValidity() || i.value === "") return; set(i.dataset.k, back(i.dataset.u, +i.value)); $("shape").querySelectorAll(`[data-k="${i.dataset.k}"]`).forEach(o => { if (o !== i) o.value = i.value }); later() });
     const on = (id, f) => { if ($(id)) $(id).onclick = () => { f(); preview() } };
     on("hand", () => { p.recipe = null; shape() });
     on("dials", () => { p.recipe = structuredClone(from?.recipe || FRESH); shape() });
@@ -407,12 +419,12 @@ const sure = (b, word, f) => { const was = b.textContent; b.onclick = () => { b.
 
 function editPaste(id) {
   const old = pastes.find(p => p.id == id), p = old || { name: "", alloy: "", meltsAt: 217, limits: pastes[0]?.limits || { ramp: 3, soakTemps: { min: 150, max: 200 }, soakSecs: { min: 60, max: 120 }, liquidSecs: { min: 45, max: 90 }, peak: { min: 235, max: 250 }, cooling: 4 }, notes: "" }, l = p.limits;
-  const num = (n, k, v, s = 1) => `<label>${n}<input name="${k}" type="number" step="${s}" value="${v}" required></label>`;
+  const num = (n, k, v, s = 1) => { const shown = n.includes("°C/s") ? tenth(rate(v)) : n.includes("°C") ? deg(v) : v; return `<label>${F ? n.replace("°C", "°F") : n}<input name="${k}" type="number" step="${s}" data-c="${v}" data-u="${n.includes("°C/s") ? "rate" : n.includes("°C") ? "temp" : ""}" value="${shown}" required></label>` };
   const pair = (n, k, v) => num(`${n}, lowest`, k + ".min", v.min) + num(`${n}, highest`, k + ".max", v.max);
   main.innerHTML = `<div class="head"><h1>${old ? esc(p.name) : "New paste"}</h1><a href="#pastes">All pastes</a></div><form id="form" style="max-width:640px"><div class="fields"><label>Name<input name="name" maxlength="40" required value="${esc(p.name)}"></label><label>Alloy<input name="alloy" maxlength="40" value="${esc(p.alloy)}"></label>${num("Melting point, °C", "meltsAt", p.meltsAt)}${num("Fastest heating, °C/s", "ramp", l.ramp, .1)}${pair("Soak temperature, °C", "soakTemps", l.soakTemps)}${pair("Soak time, s", "soakSecs", l.soakSecs)}${pair("Time above melting, s", "liquidSecs", l.liquidSecs)}${pair("Peak, °C", "peak", l.peak)}${num("Fastest cooling, °C/s", "cooling", l.cooling, .1)}<label class="wide">Notes<textarea name="notes" maxlength="400">${esc(p.notes)}</textarea></label></div><div class="acts"><button class="main">Save paste</button>${old ? '<button type="button" id="del" class="plain">Delete</button>' : ""}</div></form>`;
   $("form").onsubmit = attempt(async e => {
-    const f = Object.fromEntries(new FormData(e.target)), r = k => ({ min: +f[k + ".min"], max: +f[k + ".max"] });
-    await api(old ? "PUT" : "POST", old ? `/pastes/${p.id}` : "/pastes", { name: f.name, alloy: f.alloy, meltsAt: +f.meltsAt, notes: f.notes, limits: { ramp: +f.ramp, soakTemps: r("soakTemps"), soakSecs: r("soakSecs"), liquidSecs: r("liquidSecs"), peak: r("peak"), cooling: +f.cooling } });
+    const f = Object.fromEntries(new FormData(e.target)), v = k => { const i = e.target.elements[k]; return typed(i, { temp: toC, rate: perC }[i.dataset.u] || Number) }, r = k => ({ min: v(k + ".min"), max: v(k + ".max") });
+    await api(old ? "PUT" : "POST", old ? `/pastes/${p.id}` : "/pastes", { name: f.name, alloy: f.alloy, meltsAt: v("meltsAt"), notes: f.notes, limits: { ramp: v("ramp"), soakTemps: r("soakTemps"), soakSecs: r("soakSecs"), liquidSecs: r("liquidSecs"), peak: r("peak"), cooling: v("cooling") } });
     say("Paste saved"); location.hash = "pastes";
   });
   if (old) sure($("del"), "Delete it", async () => { await api("DELETE", `/pastes/${p.id}`); say("Paste deleted"); location.hash = "pastes" });
@@ -420,7 +432,7 @@ function editPaste(id) {
 
 async function showRun(id) {
   const r = await api("GET", `/runs/${id}`), ends = { finished: "Finished", stopped: "Stopped before the end", fault: "Ended by a fault", lost: "Lost contact with the oven", running: "Running" };
-  main.innerHTML = `<div class="head"><div><h1>${esc(r.name)}</h1><p class="soft">${r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet" id="plot"></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${esc(words(r.name))}</h1><p class="soft">${r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet" id="plot"></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
   plot($("plot"), { plan: r.planned, samples: r.samples.map(t => t / 10), step: r.step, melts: r.paste?.meltsAt, limits: r.paste?.limits });
   $("csv").onclick = attempt(async () => { const a = document.createElement("a"); a.href = URL.createObjectURL(await api("GET", `/runs/${r.id}.csv`)); a.download = `run-${r.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000) });
   $("note").onsubmit = attempt(async e => { await api("PATCH", `/runs/${r.id}`, { notes: e.target.notes.value }); say("Note saved") });
@@ -447,6 +459,7 @@ async function poll() {
   clearTimeout(polling);
   try {
     status = await api("GET", "/status");
+    if (status.fahrenheit != null && status.fahrenheit !== F) { F = status.fahrenheit; store.set("fahrenheit", F); if (view && !$("gate")) setTimeout(route) }
     run = status.run ? await api("GET", "/runs/current").catch(() => run) : null;
   } catch (x) { status = { online: false, activity: "offline" } }
   tickPage?.();

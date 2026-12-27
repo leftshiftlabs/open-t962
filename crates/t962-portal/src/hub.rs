@@ -77,6 +77,8 @@ pub struct Hub {
     pub mismatch: bool,
     pub refusal: Option<Refusal>,
     pub settings: [i16; SETTINGS],
+    /// Whether the oven shows °F. `None` until it says, and from oven firmware before 0.2.
+    pub fahrenheit: Option<bool>,
     pub slots: [Option<Curve>; SLOTS],
     pub pastes: Vec<Paste>,
     pub profiles: Vec<Profile>,
@@ -115,6 +117,7 @@ impl Hub {
             mismatch: false,
             refusal: None,
             settings: [0; SETTINGS],
+            fahrenheit: None,
             slots: [const { None }; SLOTS],
             pastes: starter_pastes(),
             profiles: starter_profiles(),
@@ -426,6 +429,7 @@ impl Hub {
             }
             FromOven::Slot { slot, curve } => self.slot_changed(slot, curve),
             FromOven::Settings(s) => self.settings = s,
+            FromOven::Fahrenheit(f) => self.fahrenheit = Some(f),
             FromOven::Wifi(on) => {
                 self.wifi.on = on;
                 self.connect();

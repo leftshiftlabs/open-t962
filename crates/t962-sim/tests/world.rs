@@ -288,7 +288,7 @@ fn a_release_is_found_and_put_on_both_chips_from_the_panel() {
     let mut w = world();
     let current = w.released.unwrap();
     w.released = Some([9, 0, 0]);
-    for k in [Key::F3, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F4] {
+    for k in [Key::F3].into_iter().chain([Key::F2; 8]).chain([Key::F4]) {
         w.key(k)
     }
     assert_eq!(w.app.screen, Screen::Firmware);
@@ -342,4 +342,33 @@ fn looking_for_releases_by_itself_can_be_turned_off() {
     assert_eq!(call(&mut w, "PATCH", "/updates", json!({"automatic": true})).0, 200);
     until(&mut w, 5, "found", |w| w.app.news == News::New([9, 0, 0]));
     assert_eq!(w.hub.updates.running, 0, "nothing is installed without asking");
+}
+
+#[test]
+fn fahrenheit_is_one_setting_for_the_panel_and_the_page() {
+    let mut w = world();
+    assert_eq!(get(&mut w, "/settings")["fahrenheit"], false);
+    let (status, v) = call(&mut w, "PATCH", "/settings", json!({ "fahrenheit": true, "leftOffset": 1.5 }));
+    assert_eq!((status, &v["fahrenheit"], &v["leftOffset"]), (200, &json!(true), &json!(1.5)));
+    run(&mut w, 500);
+    assert!(w.app.fahrenheit());
+    assert_eq!(get(&mut w, "/status")["fahrenheit"], true);
+    // The API keeps to °C.
+    let (_, v) = call(&mut w, "POST", "/bake", json!({ "temp": 121, "minutes": 5 }));
+    assert_eq!(v["starting"], "Bake at 121 °C");
+    run(&mut w, 500);
+    assert_eq!((w.app.bake_temp, w.app.shown(w.app.bake_temp)), (121, 250));
+    w.key(Key::S);
+    run(&mut w, 500);
+    // Back to °C on the panel.
+    for k in [Key::F3, Key::F2, Key::F3, Key::S] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    assert_eq!(get(&mut w, "/status")["fahrenheit"], false);
+    assert_eq!(call(&mut w, "PATCH", "/settings", json!({ "fahrenheit": 1 })).0, 422);
+
+    // Older oven firmware never says which it uses.
+    w.hub.fahrenheit = None;
+    assert_eq!(call(&mut w, "PATCH", "/settings", json!({ "fahrenheit": true })).0, 409);
 }

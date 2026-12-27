@@ -1,7 +1,7 @@
 //! Settings and curves in flash. Eight records take turns over two sectors, so
 //! the last good one survives a power cut while the next is written.
 
-use t962_link::{Curve, SETTINGS, SLOTS, crc32};
+use t962_link::{Curve, SETTINGS, SLOTS, UNIT, crc32};
 use t962_oven::flash::{self, PAGE, Page};
 use t962_ui::App;
 
@@ -36,8 +36,10 @@ impl Saved {
         }
         if best.count > 0 {
             let r = flash::read(START + best.place * SIZE as u32, SIZE);
-            if let Ok((settings, bake, slots)) = postcard::from_bytes::<Contents>(&r[HEAD..]) {
-                app.settings = settings.map(|v| v as i32);
+            if let Ok(((settings, bake, slots), rest)) = postcard::take_from_bytes::<Contents>(&r[HEAD..]) {
+                app.settings[..SETTINGS].copy_from_slice(&settings.map(|v| v as i32));
+                // Records from before 0.2 end here, with 0xFF.
+                app.settings[UNIT] = (rest.first() == Some(&1)) as i32;
                 (app.bake_temp, app.bake_secs) = (bake.0 as i32, bake.1 as i32);
                 app.slots = slots.map(|c| c.filter(Curve::valid));
             }
@@ -51,7 +53,8 @@ impl Saved {
         let mut record = [const { Page([0xFF; PAGE]) }; SIZE / PAGE];
         let bytes = unsafe { &mut *record.as_mut_ptr().cast::<[u8; SIZE]>() };
         let bake = (app.bake_temp as u16, app.bake_secs as u16);
-        let contents = (app.settings.map(|v| v as i16), bake, &app.slots);
+        let settings: [i16; SETTINGS] = core::array::from_fn(|i| app.settings[i] as i16);
+        let contents = ((settings, bake, &app.slots), app.fahrenheit());
         if postcard::to_slice(&contents, &mut bytes[HEAD..]).is_err() {
             return;
         }

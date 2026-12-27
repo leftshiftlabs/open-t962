@@ -19,7 +19,7 @@ open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP
 
 ## What you get
 
-**A display worth looking at.** Your solder curve is a mountain, and the oven climbs it. Pick a curve, change it point by point, bake at one temperature, or join your Wi-Fi, all with the five keys the oven already has.
+**A display worth looking at.** Your solder curve is a mountain, and the oven climbs it. Pick a curve, change it point by point, bake at one temperature, or join your Wi-Fi, all with the five keys the oven already has. It shows °C, or °F if you change **Degrees** in Settings.
 
 <img src="docs/images/screens.png" width="100%" alt="Nine screens from the oven's display">
 

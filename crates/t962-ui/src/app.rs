@@ -5,7 +5,7 @@ use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
 use t962_link::{
     self as link, Activity, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
-    SLOTS, Status, ToOven,
+    SLOTS, Status, ToOven, UNIT,
 };
 
 pub const VERSION: link::Version = link::version(env!("CARGO_PKG_VERSION"));
@@ -48,7 +48,7 @@ pub struct Setting {
     pub max: i32,
 }
 
-pub const SETTINGS: [Setting; 6] = [
+pub const SETTINGS: [Setting; UNIT + 1] = [
     Setting {
         name: "Fan minimum",
         min: 0,
@@ -79,9 +79,26 @@ pub const SETTINGS: [Setting; 6] = [
         min: 0,
         max: 200,
     },
+    Setting {
+        name: "Degrees",
+        min: 0,
+        max: 1,
+    },
 ];
-/// Wi-Fi comes first, then the settings, Firmware and About.
+/// Wi-Fi comes first, then the unit, the other settings, Firmware and About.
 pub const SETUP_ROWS: usize = SETTINGS.len() + 3;
+
+/// Which setting is on a row, from row 1.
+pub(crate) fn setting(row: usize) -> usize {
+    match row {
+        1 => UNIT,
+        _ => row - 2,
+    }
+}
+
+fn celsius(f: i32) -> i32 {
+    ((f - 32) * 10 + 9) / 18
+}
 
 pub const BAKE_MIN: i32 = 30;
 pub const BAKE_MAX: i32 = 300;
@@ -110,7 +127,7 @@ pub struct App {
     pub slots: [Option<link::Curve>; SLOTS],
     /// Curve sent over Wi-Fi for this run only.
     pub guest: Option<link::Curve>,
-    pub settings: [i32; 6],
+    pub settings: [i32; SETTINGS.len()],
     pub bake_temp: i32,
     pub bake_secs: i32,
     pub bake_left_ms: i32,
@@ -161,7 +178,7 @@ impl App {
             point: 24,
             slots: [const { None }; SLOTS],
             guest: None,
-            settings: [8, 10, 100, 100, 100, 100],
+            settings: [8, 10, 100, 100, 100, 100, 0],
             bake_temp: 120,
             bake_secs: 3600,
             bake_left_ms: 0,
@@ -286,6 +303,41 @@ impl App {
         (self.temp10 + 5).div_euclid(10)
     }
 
+    pub fn fahrenheit(&self) -> bool {
+        self.settings[UNIT] == 1
+    }
+
+    /// The oven's temperature in the unit on show.
+    pub fn temp_shown(&self) -> i32 {
+        if self.fahrenheit() {
+            (self.temp10 * 9 / 5 + 325).div_euclid(10)
+        } else {
+            self.temp()
+        }
+    }
+
+    /// A set temperature in the unit on show. They are kept in whole °C, which
+    /// can be a degree out in °F, so this prefers the multiple of 5 it came from.
+    pub fn shown(&self, c: i32) -> i32 {
+        if !self.fahrenheit() {
+            return c;
+        }
+        let f = (c * 18 + 5) / 10 + 32;
+        let five = (f + 2) / 5 * 5;
+        if celsius(five) == c { five } else { f }
+    }
+
+    /// One press of - or +: 5 °C, or to the next 10 °F.
+    fn step(&self, c: i32, up: bool, min: i32) -> i32 {
+        let c = match (self.fahrenheit(), up) {
+            (false, false) => c - 5,
+            (false, true) => c + 5,
+            (true, false) => celsius((self.shown(c) - 1) / 10 * 10),
+            (true, true) => celsius((self.shown(c) / 10 + 1) * 10),
+        };
+        c.clamp(min, BAKE_MAX)
+    }
+
     /// Temperature the oven should hold now, or `None` for heater off.
     pub fn setpoint(&self) -> Option<i32> {
         match self.screen {
@@ -402,18 +454,17 @@ impl App {
             (Edit, F1) => self.point = self.point.saturating_sub(1),
             (Edit, F2) => self.point = (self.point + 1).min(self.curve(self.sel).0.len() - 1),
             (Edit, F3 | F4) => {
-                let Some(c) = self.slot(self.sel).and_then(|s| self.slots[s].as_mut()) else {
+                let Some(slot) = self.slot(self.sel) else {
                     return;
                 };
-                let v = &mut c.temps[self.point];
-                *v = if k == F3 {
-                    v.saturating_sub(5).max(20)
-                } else {
-                    (*v + 5).min(BAKE_MAX as u16)
-                };
+                let v = self.step(self.curve(self.sel).0[self.point] as i32, k == F4, 20);
+                if let Some(c) = &mut self.slots[slot] {
+                    c.temps[self.point] = v as u16
+                }
             }
-            (Bake | Baking, F1) => self.bake_temp = (self.bake_temp - 5).max(BAKE_MIN),
-            (Bake | Baking, F2) => self.bake_temp = (self.bake_temp + 5).min(BAKE_MAX),
+            (Bake | Baking, F1 | F2) => {
+                self.bake_temp = self.step(self.bake_temp, k == F2, BAKE_MIN)
+            }
             (Bake, F3) => self.bake_secs = (self.bake_secs - 300).max(300),
             (Bake, F4) => self.bake_secs = (self.bake_secs + 300).min(5700),
             (Bake, S) => self.start_bake(),
@@ -424,11 +475,13 @@ impl App {
             }
             (Setup, F1) => self.row = self.row.saturating_sub(1),
             (Setup, F2) => self.row = (self.row + 1).min(SETUP_ROWS - 1),
-            (Setup, F3 | F4) => match self.row.checked_sub(1).map(|i| (i, SETTINGS.get(i))) {
-                None => self.go(Wifi),
-                Some((i, None)) if i == SETTINGS.len() => self.go(Firmware),
-                Some((_, None)) => self.go(About),
-                Some((i, Some(s))) => {
+            (Setup, F3 | F4) => match self.row {
+                0 => self.go(Wifi),
+                r if r == SETTINGS.len() + 1 => self.go(Firmware),
+                r if r > SETTINGS.len() => self.go(About),
+                r => {
+                    let i = setting(r);
+                    let s = &SETTINGS[i];
                     let v = &mut self.settings[i];
                     *v = (*v + if k == F3 { -1 } else { 1 }).clamp(s.min, s.max);
                 }
@@ -444,8 +497,7 @@ impl App {
                 self.go(Home)
             }
             (Setup, S) => {
-                let v = self.settings_message();
-                self.say(v);
+                self.say_settings();
                 self.go(Home)
             }
             (Pick, S) => self.go(Home),
@@ -510,7 +562,13 @@ impl App {
     }
 
     fn settings_message(&self) -> FromOven {
-        FromOven::Settings(self.settings.map(|v| v as i16))
+        FromOven::Settings(core::array::from_fn(|i| self.settings[i] as i16))
+    }
+
+    fn say_settings(&mut self) {
+        let v = self.settings_message();
+        self.say(v);
+        self.say(FromOven::Fahrenheit(self.fahrenheit()))
     }
 
     /// Call when the Wi-Fi board starts or stops answering.
@@ -554,9 +612,10 @@ impl App {
                 version: self.version,
             },
             2 => self.settings_message(),
+            3 => FromOven::Fahrenheit(self.fahrenheit()),
             n => FromOven::Slot {
-                slot: n as u8 - 3,
-                curve: self.slots[n - 3].clone(),
+                slot: n as u8 - 4,
+                curve: self.slots[n - 4].clone(),
             },
         })
     }
@@ -643,8 +702,7 @@ impl App {
                 if let Some(s) = SETTINGS.get(index as usize) {
                     self.settings[index as usize] = (value as i32).clamp(s.min, s.max);
                 }
-                let v = self.settings_message();
-                self.say(v)
+                self.say_settings()
             }
             ToOven::News(n) => {
                 self.news = n;
@@ -744,7 +802,7 @@ impl App {
     }
 }
 
-const SYNCED: usize = 2 + SLOTS;
+const SYNCED: usize = 3 + SLOTS;
 
 fn ease(v: i32, to: i32, ms: u32) -> i32 {
     let d = to - v;
@@ -1056,5 +1114,58 @@ mod tests {
             a.advance(40, 40, 240);
         }
         assert_eq!((a.sel, a.sel_pos), (5, 5 * 256));
+    }
+
+    #[test]
+    fn fahrenheit_stays_round_and_changes_nothing_but_the_numbers() {
+        let mut a = App::new();
+        a.settings[UNIT] = 1;
+        a.temp10 = 250;
+        assert_eq!((a.temp_shown(), a.temp()), (77, 25));
+        assert_eq!([245, 217, 50, 20, 300].map(|c| a.shown(c)), [473, 423, 122, 68, 572]);
+        // Every multiple of 5 a person can ask for comes back as itself.
+        for f in (70..=570).step_by(5) {
+            assert_eq!(a.shown(celsius(f)), f)
+        }
+        a.screen = Screen::Bake;
+        a.bake_temp = 120;
+        let mut seen = Vec::<i32, 8>::new();
+        for k in [Key::F2, Key::F2, Key::F1, Key::F1, Key::F1] {
+            a.key(k);
+            let _ = seen.push(a.shown(a.bake_temp));
+        }
+        assert_eq!(seen, [250, 260, 250, 240, 230]);
+        for _ in 0..60 {
+            a.key(Key::F2)
+        }
+        assert_eq!(a.bake_temp, BAKE_MAX);
+        a.key(Key::F1);
+        assert_eq!(a.shown(a.bake_temp), 570);
+        for _ in 0..60 {
+            a.key(Key::F1)
+        }
+        assert_eq!(a.bake_temp, BAKE_MIN);
+    }
+
+    #[test]
+    fn each_settings_row_changes_its_own_setting() {
+        let mut a = App::new();
+        a.screen = Screen::Setup;
+        let mut seen = [false; SETTINGS.len()];
+        for _ in 0..SETTINGS.len() {
+            a.key(Key::F2);
+            let before = a.settings;
+            a.key(Key::F4);
+            let i = (0..SETTINGS.len()).find(|&i| a.settings[i] != before[i]).unwrap();
+            assert!(!seen[i] && a.screen == Screen::Setup);
+            seen[i] = true;
+        }
+        a.key(Key::F2);
+        a.key(Key::F4);
+        assert_eq!(a.screen, Screen::Firmware);
+        a.key(Key::S);
+        a.key(Key::F2);
+        a.key(Key::F4);
+        assert_eq!(a.screen, Screen::About);
     }
 }

@@ -1,8 +1,8 @@
-use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen};
+use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen, setting};
 use crate::gfx::{Align::*, *};
 use crate::profile::{BUILTIN, Curve};
 use core::fmt::{self, Display, Formatter};
-use t962_link::{Fault, News, Version};
+use t962_link::{Fault, News, UNIT, Version};
 
 pub(crate) type Ridge = [i16; 128];
 
@@ -228,7 +228,7 @@ impl App {
         moon(fb, 115, 11, 8, 84);
         hills(fb, 52, 13, 10);
         mountain(fb, &ridge(self.curve(self.sel), 0, W, 31), 52);
-        fb.degrees(&NUM32, self.temp(), 1, 34, 3, true);
+        fb.degrees(&NUM32, self.temp_shown(), self.letter(), 1, 34, 3);
         fb.label(
             &SMALL,
             if self.temp() > SAFE { "Hot" } else { "Ready" },
@@ -286,7 +286,7 @@ impl App {
         fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
         fb.label(
             &SMALL,
-            format_args!("{}C {}", c.peak(), Clock(c.secs())),
+            format_args!("{}{} {}", self.shown(c.peak()), self.letter(), Clock(c.secs())),
             127,
             9,
             Right,
@@ -331,12 +331,19 @@ impl App {
         fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
         fb.label(
             &BOLD,
-            format_args!("{}  {}C", Clock(self.point as i32 * 10), c.0[self.point]),
+            format_args!(
+                "{}  {}{}",
+                Clock(self.point as i32 * 10),
+                self.shown(c.0[self.point] as i32),
+                self.letter()
+            ),
             127,
             9,
             Right,
         );
-        keys(fb, ["<", ">", "-5", "+5"], "Save");
+        let f = self.fahrenheit();
+        let (less, more) = if f { ("-10", "+10") } else { ("-5", "+5") };
+        keys(fb, ["<", ">", less, more], "Save");
     }
 
     fn bake(&self, fb: &mut Fb) {
@@ -383,9 +390,9 @@ impl App {
                 }
             }
         }
-        fb.degrees(&NUM18, self.bake_temp, 1, 20, 2, false);
+        fb.degrees(&NUM18, self.shown(self.bake_temp), self.letter(), 1, 20, 2);
         fb.label(&NUM18, Clock(left), 127, 20, Right);
-        fb.label(&SMALL, format_args!("now {}", self.temp()), 2, 32, Left);
+        fb.label(&SMALL, format_args!("now {}{}", self.temp_shown(), self.letter()), 2, 32, Left);
         let state = if !running {
             "bake"
         } else if self.bake_hot {
@@ -394,11 +401,17 @@ impl App {
             "heating"
         };
         fb.label(&SMALL, state, 126, 32, Right);
+        let f = self.fahrenheit();
+        let (less, more) = if f { ("-10F", "+10F") } else { ("-5C", "+5C") };
         keys(
             fb,
-            ["-5C", "+5C", "-5m", "+5m"],
+            [less, more, "-5m", "+5m"],
             if running { "Stop" } else { "Start" },
         );
+    }
+
+    fn letter(&self) -> char {
+        if self.fahrenheit() { 'F' } else { 'C' }
     }
 
     fn setup(&self, fb: &mut Fb) {
@@ -414,9 +427,8 @@ impl App {
                 fb.text(&SMALL, self.wifi_word(), 118, y + 10, Right, true);
                 continue;
             }
-            let i = i - 1;
-            let Some(s) = SETTINGS.get(i) else {
-                if i == SETTINGS.len() {
+            if i > SETTINGS.len() {
+                if i == SETTINGS.len() + 1 {
                     fb.text(&BOLD, "Firmware", 5, y + 10, Left, true);
                     match self.news {
                         News::New(v) => fb.text(&SMALL, format_args!("{} is out", Dots(v)), 118, y + 10, Right, true),
@@ -427,9 +439,10 @@ impl App {
                 fb.text(&BOLD, "About this oven", 5, y + 10, Left, true);
                 fb.text(&BOLD, ">", 118, y + 10, Right, true);
                 continue;
-            };
+            }
+            let i = setting(i);
             let v = self.settings[i];
-            fb.text(&SMALL, s.name, 5, y + 10, Left, true);
+            fb.text(&SMALL, SETTINGS[i].name, 5, y + 10, Left, true);
             match i {
                 0 => fb.text(&BOLD, v, 118, y + 10, Right, true),
                 1 => fb.text(
@@ -448,8 +461,9 @@ impl App {
                     Right,
                     true,
                 ),
+                UNIT => fb.text(&BOLD, if self.fahrenheit() { "Fahrenheit" } else { "Celsius" }, 118, y + 10, Right, true),
                 _ => {
-                    let q = (v - 100) * 25;
+                    let q = (v - 100) * if self.fahrenheit() { 45 } else { 25 };
                     let sign = if q < 0 { "-" } else { "+" };
                     fb.text(
                         &BOLD,
@@ -485,8 +499,16 @@ impl App {
             [
                 "Up",
                 "Down",
-                if opens { "" } else { "-" },
-                if opens { "Open" } else { "+" },
+                match self.row {
+                    1 => "C",
+                    _ if opens => "",
+                    _ => "-",
+                },
+                match self.row {
+                    1 => "F",
+                    _ if opens => "Open",
+                    _ => "+",
+                },
             ],
             "Done",
         );
@@ -657,7 +679,7 @@ impl App {
                 fb.glow(x, cy - 8 - up, 80 - up * 2)
             }
         }
-        fb.degrees(&NUM24, temp, 1, 25, 1, false);
+        fb.degrees(&NUM24, self.temp_shown(), self.letter(), 1, 25, 1);
         let goal_now = c.at(secs);
         let melt = self.run_melt();
         let phase = if cooling && goal_now < melt.max(60) {
@@ -673,7 +695,7 @@ impl App {
         };
         fb.label(&BOLD, phase, 2, 36, Left);
         fb.label(&BOLD, Clock(c.secs() - secs), 126, 9, Right);
-        fb.label(&SMALL, format_args!("aim {goal_now}"), 126, 19, Right);
+        fb.label(&SMALL, format_args!("aim {}{}", self.shown(goal_now), self.letter()), 126, 19, Right);
         button(fb, "Stop");
     }
 
@@ -696,7 +718,7 @@ impl App {
         fb.disc(97, 25, 21, false);
         moon(fb, 97, 25, 19, lit);
         hills(fb, H, 11, 9);
-        fb.degrees(&NUM32, temp, 1, 34, 3, true);
+        fb.degrees(&NUM32, self.temp_shown(), self.letter(), 1, 34, 3);
         fb.label(
             &BOLD,
             if safe { "Cool now" } else { "Done, still hot" },
@@ -704,17 +726,11 @@ impl App {
             47,
             Left,
         );
-        fb.label(
-            &SMALL,
-            if safe {
-                "Take your board"
-            } else {
-                "Wait for 50"
-            },
-            2,
-            59,
-            Left,
-        );
+        if safe {
+            fb.label(&SMALL, "Take your board", 2, 59, Left)
+        } else {
+            fb.label(&SMALL, format_args!("Wait for {}{}", self.shown(SAFE), self.letter()), 2, 59, Left)
+        };
         button(fb, "OK");
     }
 
@@ -748,7 +764,7 @@ impl App {
         fb.text(&SMALL, a, 43, 30, Left, true);
         fb.text(&SMALL, b[0], 43, 39, Left, true);
         fb.text(&SMALL, b[1], 43, 48, Left, true);
-        fb.degrees(&BOLD, self.temp(), 10, 62, 54, false);
+        fb.degrees(&BOLD, self.temp_shown(), self.letter(), 10, 62, 54);
         button(fb, "OK");
     }
 }
