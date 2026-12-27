@@ -28,7 +28,7 @@ pub fn start(spawner: Spawner, board: &'static Board, wifi: WIFI<'static>) {
     let (home, home_runner) = embassy_net::new(
         Interface::station(),
         Config::dhcpv4(dhcp),
-        Box::leak(Box::new(StackResources::<11>::new())),
+        Box::leak(Box::new(StackResources::<14>::new())),
         seed(),
     );
     let fixed = StaticConfigV4 {

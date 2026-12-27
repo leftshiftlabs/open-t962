@@ -24,6 +24,7 @@ use t962_link::{
 use t962_portal::{Change, Staging};
 
 pub const SECTOR: usize = 4096;
+const BLOCK: u32 = 65536;
 
 pub struct Disk {
     flash: Flash<'static, Blocking>,
@@ -102,7 +103,7 @@ impl Disk {
         unsafe { self.flash.erase(from, to) }.map_err(|_| "flash erase failed")
     }
 
-    /// Writes one sector of a firmware file, starting at a whole number of sectors.
+    /// Writes the next sector of a firmware file. Every file starts at 0.
     pub fn put(&mut self, board: bool, at: u32, data: &[u8]) -> Result<()> {
         if !board {
             self.staged = None;
@@ -112,7 +113,10 @@ impl Disk {
         if start + data.len() as u32 > area.end {
             return Err("the file is too large");
         }
-        self.erase(start, start + SECTOR as u32)?;
+        // Erasing a whole block takes little longer than one sector of it.
+        if at.is_multiple_of(BLOCK) {
+            self.erase(start, start + BLOCK)?;
+        }
         self.write(start, data)
     }
 

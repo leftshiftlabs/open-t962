@@ -8,6 +8,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::peripherals::WIFI;
 use esp_println::println;
 use esp_radio::wifi::{
+    PowerSaveMode,
     AuthenticationMethod, AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason,
     WifiController, ap::AccessPointConfig, scan::ScanConfig, sta::StationConfig,
 };
@@ -15,6 +16,10 @@ use t962_link::{Found, Net, NetState};
 use t962_portal::NetCommand;
 
 use crate::{Board, net::SETUP_IP};
+
+/// 15 dBm, in quarters. At full power many small ESP32-S3 boards can hear the
+/// router well but garble what they send, and never get to join.
+const POWER: i8 = 60;
 
 fn net(state: NetState, ssid: &str) -> Net {
     Net {
@@ -58,6 +63,8 @@ pub async fn run(board: &'static Board, mut device: WIFI<'static>, home: Stack<'
                 continue;
             }
         };
+        // The oven is on the mains, and a dozing radio is slow to answer.
+        let _ = radio.set_power_saving(PowerSaveMode::None);
         while next != NetCommand::Off {
             next = match next {
                 NetCommand::Join { ssid, password } => {
@@ -91,8 +98,14 @@ async fn wait(board: &Board, radio: &mut WifiController<'_>) -> NetCommand {
 
 async fn scan(board: &Board, radio: &mut WifiController<'_>) {
     let list = radio.scan_async(&ScanConfig::default().with_max(24)).await;
+    let list = list.unwrap_or_default();
+    for a in &list {
+        println!(
+            "  {:32} channel {:2}  {} dBm  {:?}",
+            a.ssid.as_str(), a.channel, a.signal_strength, a.auth_method
+        );
+    }
     let found: Vec<Found> = list
-        .unwrap_or_default()
         .iter()
         .map(|a| Found {
             ssid: a.ssid.as_str().try_into().unwrap_or_default(),
@@ -115,6 +128,7 @@ fn setup(board: &Board, radio: &mut WifiController<'_>, ssid: &str, password: &s
         let both = Config::AccessPointStation(StationConfig::default(), ap);
         radio
             .set_config(&both)
+            .and_then(|()| radio.set_max_tx_power(POWER))
             .inspect_err(|e| println!("Phone setup failed: {e:?}"))
             .is_ok()
     });
@@ -149,7 +163,9 @@ async fn join(
         if fails == 0 {
             tell(board, net(NetState::Joining, ssid));
         }
-        let ready = radio.set_config(&Config::Station(station.clone()));
+        let ready = radio
+            .set_config(&Config::Station(station.clone()))
+            .and_then(|()| radio.set_max_tx_power(POWER));
         let connect = async {
             ready?;
             with_timeout(Duration::from_secs(20), radio.connect_async())
@@ -185,14 +201,10 @@ async fn join(
             },
             Err(ConnectionError::Failed(i)) => {
                 println!("Wi-Fi: refused, {:?}", i.reason);
+                // Routers give all sorts of reasons for turning down a wrong password.
                 match i.reason {
                     DisconnectReason::NoAccessPointFound => NetState::NotFound,
-                    DisconnectReason::AuthenticationFailed
-                    | DisconnectReason::AuthenticationExpired
-                    | DisconnectReason::FourWayHandshakeTimeout
-                    | DisconnectReason::HandshakeTimeout
-                    | DisconnectReason::MicFailure => NetState::WrongPassword,
-                    _ => NetState::NotFound,
+                    _ => NetState::WrongPassword,
                 }
             }
             Err(e) => {

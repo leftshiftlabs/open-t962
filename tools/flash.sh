@@ -1,0 +1,6 @@
+#!/bin/sh
+# Builds the Wi-Fi board's firmware and installs it over USB. Keeps what it has stored.
+set -e
+cd "$(dirname "$0")/../firmware"
+cargo build --release --bin open-t962
+espflash flash --chip esp32s3 --erase-parts otadata "$@" target/xtensa-esp32s3-none-elf/release/open-t962

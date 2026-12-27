@@ -35,7 +35,7 @@ esp-println = { version = "0.18.0", default-features = false, features = ["esp32
 critical-section = "1.2.0"
 embassy-executor = "0.10.0"
 embassy-futures = "0.1.2"
-embassy-net = { version = "0.9.1", features = ["tcp", "udp", "dhcpv4", "dhcpv4-hostname", "dns", "medium-ethernet", "multicast"] }
+embassy-net = { version = "0.9.1", features = ["tcp", "udp", "dhcpv4", "dhcpv4-hostname", "dns", "auto-icmp-echo-reply", "medium-ethernet", "multicast"] }
 embassy-sync = "0.8.0"
 embassy-time = "0.5.2"
 embedded-io-async = "0.7.0"

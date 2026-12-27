@@ -11,6 +11,7 @@ use crate::{Board, restart};
 const HELP: &str = "\
 status    what the board is doing
 wifi      join a network: the next two lines are its name and password
+networks  look for networks
 off       turn the radio off
 password  show the web password
 restart";
@@ -32,6 +33,7 @@ pub async fn run(board: &'static Board, mut usb: UsbSerialJtag<'static, Async>) 
                     board.hub.borrow_mut().join(&ssid, &password)
                 }
             }
+            "networks" => board.hub.borrow_mut().scan(),
             "off" => board.hub.borrow_mut().wifi_off(),
             "password" => match &board.hub.borrow().password {
                 Some(p) => println!("Web password: {p}"),

@@ -12,7 +12,7 @@ use t962_portal::{Asset, Body, Head, Package, Response, SNIFF, sniff};
 use crate::{Board, disk::SECTOR, net::SETUP_IP};
 
 /// How many requests are answered at once on each network.
-pub const HOME: usize = 5;
+pub const HOME: usize = 8;
 pub const SETUP: usize = 3;
 
 const WEB: &[u8] = include_bytes!("../../web/dist/index.html.gz");
@@ -27,8 +27,7 @@ type Refused = (u16, &'static str);
 
 #[embassy_executor::task(pool_size = HOME + SETUP)]
 pub async fn serve(board: &'static Board, stack: Stack<'static>, phone: bool) {
-    let size = if phone { 2048 } else { 4096 };
-    let (mut rx, mut tx) = (vec![0; size], vec![0; size]);
+    let (mut rx, mut tx) = (vec![0; if phone { 2048 } else { 4096 }], vec![0; if phone { 2048 } else { 6144 }]);
     loop {
         let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
         socket.set_timeout(Some(WAIT));

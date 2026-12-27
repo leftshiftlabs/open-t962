@@ -60,8 +60,11 @@ pub fn local(query: &[u8], host: &str, ip: [u8; 4]) -> Option<Vec<u8>> {
     for _ in 0..word(query, 4)? {
         let full = alloc::format!("{host}.local");
         let (end, ours) = name(query, at, &full)?;
-        if ours && matches!(word(query, end)?, A | ANY) {
-            return Some(announce(host, ip));
+        if ours {
+            return Some(match word(query, end)? {
+                A | ANY => announce(host, ip),
+                _ => only_a(host),
+            });
         }
         at = end + 4;
     }
@@ -70,13 +73,27 @@ pub fn local(query: &[u8], host: &str, ip: [u8; 4]) -> Option<Vec<u8>> {
 
 /// Says that `host.local` is us.
 pub fn announce(host: &str, ip: [u8; 4]) -> Vec<u8> {
+    let mut out = opening(host);
+    out.extend([0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4]);
+    out.extend(ip);
+    out
+}
+
+/// Says that `host.local` has an IPv4 address and nothing else. Without this,
+/// a computer waits 5 seconds for an IPv6 address before it connects.
+fn only_a(host: &str) -> Vec<u8> {
+    let mut out = opening(host);
+    out.extend([0, 47, 0x80, 1, 0, 0, 0, 120, 0, 5, 0xc0, 12, 0, 1, 0x40]);
+    out
+}
+
+fn opening(host: &str) -> Vec<u8> {
     let mut out = alloc::vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];
     for label in [host, "local"] {
         out.push(label.len() as u8);
         out.extend(label.as_bytes());
     }
-    out.extend([0, 0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4]);
-    out.extend(ip);
+    out.push(0);
     out
 }
 
@@ -117,6 +134,8 @@ mod tests {
             assert!(local(&query(0, &[(other, A)]), "t962", IP).is_none(), "{other}");
         }
         assert!(local(&announce("t962", IP), "t962", IP).is_none());
+        let six = local(&query(0, &[("t962.local", 28)]), "t962", IP).unwrap();
+        assert_eq!(six[24..26], [0, 47]);
     }
 
     #[test]
