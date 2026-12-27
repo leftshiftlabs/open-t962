@@ -372,3 +372,29 @@ fn fahrenheit_is_one_setting_for_the_panel_and_the_page() {
     w.hub.fahrenheit = None;
     assert_eq!(call(&mut w, "PATCH", "/settings", json!({ "fahrenheit": true })).0, 409);
 }
+
+#[test]
+fn an_update_signs_nobody_out() {
+    let mut w = locked();
+    let password = w.hub.password.clone().unwrap();
+    let sign_in = json!({ "password": password }).to_string().into_bytes();
+    let r = w.serve(&request("POST", "/api/v1/login", &sign_in));
+    let cookie = r.headers[0].1.split(';').next().unwrap().to_string();
+    let ask = |w: &mut World| w.serve(&Request { cookie: &cookie, ..request("GET", "/api/v1/status", b"") }).status;
+    let slot = w.hub.updates.running;
+    w.released = Some([9, 0, 0]);
+    w.hub.check_updates();
+    run(&mut w, 3000);
+    w.hub.install_update().unwrap();
+    for _ in 0..600 {
+        run(&mut w, 100);
+        if w.hub.updates.running != slot {
+            break;
+        }
+    }
+    assert_ne!(w.hub.updates.running, slot);
+    assert_eq!(ask(&mut w), 200);
+    // Signing out lasts as well.
+    w.serve(&Request { cookie: &cookie, ..request("POST", "/api/v1/logout", b"") });
+    assert_eq!(ask(&mut w), 401);
+}

@@ -157,6 +157,7 @@ impl Hub {
             self.sessions.remove(0);
         }
         self.sessions.push(s.clone());
+        self.keep_sessions();
         Some(format!("t962={s}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
     }
 
@@ -551,6 +552,7 @@ impl Hub {
             ("POST", "logout", None, _) => {
                 let mine = |s: &String| r.cookie.contains(s.as_str());
                 self.sessions.retain(|s| !mine(s));
+                self.keep_sessions();
                 let mut out = ok(json!({ "signedIn": false }))?;
                 out.headers
                     .push(("Set-Cookie", "t962=; Path=/; Max-Age=0".into()));

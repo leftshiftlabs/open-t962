@@ -171,6 +171,7 @@ impl Hub {
                 self.password = String::from_utf8(value.to_vec()).ok().filter(|p| !p.is_empty());
                 self.password_set = true;
             }
+            _ if key == "sessions" => self.sessions = serde_json::from_slice(value).unwrap_or_default(),
             _ if key == "updates" => self.updates.automatic = value != b"off",
             _ if key == "trial" => self.updates.trial = serde_json::from_slice(value).ok(),
             _ if key == "wifi" => self.wifi = serde_json::from_slice(value).unwrap_or_default(),
@@ -221,8 +222,15 @@ impl Hub {
             .collect()
     }
 
+    /// So a restart, such as for an update, doesn't sign anyone out.
+    pub(crate) fn keep_sessions(&mut self) {
+        let value = serde_json::to_vec(&self.sessions).ok();
+        self.changes.push(Change { key: "sessions".into(), value });
+    }
+
     fn set_password(&mut self, p: Option<String>) {
         self.sessions.clear();
+        self.keep_sessions();
         self.changes.push(Change {
             key: "password".into(),
             value: Some(p.clone().unwrap_or_default().into_bytes()),
