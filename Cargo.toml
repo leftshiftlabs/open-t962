@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/t962-core", "crates/t962-dev", "crates/t962-link", "crates/t962-portal", "crates/t962-ui", "crates/t962-sim"]
+exclude = ["firmware", "reference"]
+resolver = "3"
+
+[profile.test]
+opt-level = 1
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

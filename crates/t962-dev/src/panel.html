@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Oven panel</title>
+<style>body{margin:0;background:#17191a;color:#eee;font:16px system-ui;display:grid;place-content:center;min-height:100vh;gap:16px}canvas{width:min(94vw,896px);aspect-ratio:2;border-radius:4px}div{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}button{font:inherit;font-weight:700;min-height:48px;border:0;border-radius:4px;background:#2e9e63;color:#fff}select{font:inherit;justify-self:start}</style>
+<canvas width="896" height="448"></canvas><div></div>
+<select aria-label="Oven speed"><option value="1">Real time</option><option value="10">10x oven speed</option><option value="60">60x oven speed</option></select>
+<script>
+const g = document.querySelector("canvas").getContext("2d"), post = p => fetch("/dev/" + p, { method: "POST" });
+["F1", "F2", "F3", "F4", "S"].forEach((n, i) => document.querySelector("div").append(Object.assign(document.createElement("button"), { textContent: n, onclick: () => post("key/" + i) })));
+document.querySelector("select").onchange = e => post("speed/" + e.target.value);
+setInterval(async () => { const p = new Uint8Array(await (await fetch("/dev/frame")).arrayBuffer()); g.fillStyle = "#143ceb"; g.fillRect(0, 0, 896, 448); g.fillStyle = "#bed7eb"; for (let i = 0; i < 8192; i++) if (p[(i >> 10) * 128 + i % 128] >> (i >> 7 & 7) & 1) g.fillRect(i % 128 * 7, (i >> 7) * 7, 6.4, 6.4) }, 100);
+</script>

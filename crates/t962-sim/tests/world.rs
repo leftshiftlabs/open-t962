@@ -1,0 +1,271 @@
+use serde_json::{Value, json};
+use t962_link::image::Header;
+use t962_portal::{Body, Hub, OPENAPI, Request, Response};
+use t962_sim::{World, request};
+use t962_ui::{Key, Screen};
+
+fn world() -> World {
+    let mut w = locked();
+    for k in [Key::F4, Key::F4, Key::F1, Key::S, Key::S, Key::S] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    assert!(w.hub.password.is_none());
+    w
+}
+
+/// As it comes, with a password.
+fn locked() -> World {
+    let mut w = World::new(5);
+    run(&mut w, 1000);
+    w.key(Key::S);
+    w.hub.join("Workshop", "correct horse");
+    run(&mut w, 3000);
+    assert!(w.hub.online() && w.hub.oven_alive());
+    w
+}
+
+/// Lets real time pass with the oven standing still.
+fn run(w: &mut World, ms: u32) {
+    for _ in 0..ms / 20 {
+        w.step(20, 0)
+    }
+}
+
+/// Lets the oven run fast.
+fn heat(w: &mut World, secs: u32) {
+    for _ in 0..secs {
+        w.step(20, 1000)
+    }
+}
+
+fn read(r: Response) -> (u16, Value) {
+    let Body::Bytes(b) = &r.body else {
+        return (r.status, Value::Null);
+    };
+    (r.status, serde_json::from_slice(b).unwrap_or(Value::Null))
+}
+
+fn call(w: &mut World, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let path = format!("/api/v1{path}");
+    let body = if body.is_null() { vec![] } else { body.to_string().into_bytes() };
+    read(w.serve(&request(method, &path, &body)))
+}
+
+fn get(w: &mut World, path: &str) -> Value {
+    let (status, v) = call(w, "GET", path, Value::Null);
+    assert_eq!(status, 200, "{path} {v}");
+    v
+}
+
+#[test]
+fn a_profile_started_from_the_web_runs_and_leaves_a_record() {
+    let mut w = world();
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 1})).0, 202);
+    run(&mut w, 500);
+    assert_eq!(w.app.screen, Screen::Run);
+    let s = get(&mut w, "/status");
+    assert_eq!((&s["activity"], &s["run"]["name"]), (&json!("reflow"), &json!("SAC305")));
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 2})).0, 409);
+    heat(&mut w, 60);
+    assert!(get(&mut w, "/runs/current")["samples"].as_array().unwrap().len() > 25);
+    heat(&mut w, 400);
+    let r = &get(&mut w, "/runs")[0];
+    assert_eq!(r["result"], "finished");
+    assert_eq!(r["report"]["checks"].as_array().unwrap().len(), 5);
+    let peak = r["report"]["checks"][3]["value"].as_f64().unwrap();
+    assert!((230.0..249.0).contains(&peak), "{r}");
+    let csv = w.serve(&request("GET", "/api/v1/runs/1.csv", b""));
+    let Body::Bytes(b) = csv.body else { panic!() };
+    assert!(String::from_utf8(b).unwrap().starts_with("seconds,planned,measured\n0,25.0,"));
+}
+
+#[test]
+fn password_mode_guards_everything_but_stop() {
+    let mut w = locked();
+    for k in [Key::F4, Key::F4] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    let first = w.app.password.clone().expect("password on").to_string();
+    assert_eq!(w.hub.password.as_deref(), Some(&*first));
+
+    let doc: Value = serde_json::from_str(OPENAPI).unwrap();
+    let mut routes = 0;
+    for (path, ops) in doc["paths"].as_object().unwrap() {
+        for (method, op) in ops.as_object().unwrap() {
+            let method = method.to_uppercase();
+            let path = path.replace("{id}", "1");
+            let open = op["security"].is_array();
+            let (status, v) = call(&mut w, &method, &path, Value::Null);
+            assert_eq!(status == 401, !open || path == "/login" && status == 401, "{method} {path} {v}");
+            routes += 1;
+        }
+    }
+    assert_eq!(routes, 32);
+
+    let ask = |w: &mut World, key: &str, cookie: &str| {
+        w.serve(&Request { api_key: key, cookie, ..request("GET", "/api/v1/status", b"") }).status
+    };
+    let dashed = format!("{}-{}-{}", &first[..4], &first[4..8], &first[8..]).to_lowercase();
+    assert_eq!(ask(&mut w, &dashed, ""), 200);
+    assert_eq!(ask(&mut w, "WRONGWRONGWR", ""), 401);
+    assert_eq!(call(&mut w, "POST", "/login", json!({"password": "nope"})).0, 401);
+    let body = json!({"password": first}).to_string();
+    let r = w.serve(&request("POST", "/api/v1/login", body.as_bytes()));
+    let cookie = r.headers[0].1.split(';').next().unwrap().to_string();
+    assert_eq!(ask(&mut w, "", &cookie), 200);
+    let qr = w.serve(&request("GET", &format!("/K/{first}"), b""));
+    assert_eq!((qr.status, qr.headers.len()), (303, 2));
+
+    w.key(Key::F2);
+    run(&mut w, 200);
+    assert_eq!(w.app.password.as_deref(), Some(&*first));
+    w.key(Key::F2);
+    run(&mut w, 500);
+    assert_ne!(w.app.password.as_deref(), Some(&*first));
+    assert_eq!((ask(&mut w, &first, ""), ask(&mut w, "", &cookie)), (401, 401));
+    w.key(Key::F1);
+    run(&mut w, 500);
+    assert_eq!(ask(&mut w, "", ""), 200);
+}
+
+#[test]
+fn password_mode_starts_on_and_stays_as_chosen() {
+    fn rand() -> u32 {
+        7
+    }
+    let mut a = Hub::new(rand);
+    a.start();
+    let made = a.changes().into_iter().find(|c| c.key == "password").unwrap().value.unwrap();
+    assert_eq!(a.password.as_deref().map(str::as_bytes), Some(&*made));
+    for (stored, kept) in [(&made[..], a.password.clone()), (b"", None)] {
+        let mut b = Hub::new(rand);
+        b.load("password", stored);
+        b.start();
+        assert_eq!(b.password, kept);
+    }
+}
+
+#[test]
+fn a_phone_on_the_setup_network_needs_no_second_password() {
+    let mut w = locked();
+    for k in [Key::F4, Key::F2, Key::F4, Key::F3] {
+        w.key(k);
+        run(&mut w, 1500);
+    }
+    assert_eq!(call(&mut w, "POST", "/wifi/join", json!({"ssid": "Workshop", "password": "correct horse"})).0, 202);
+    run(&mut w, 3000);
+    assert!(w.hub.online());
+    assert_eq!(call(&mut w, "GET", "/status", Value::Null).0, 401);
+}
+
+#[test]
+fn every_documented_route_exists() {
+    let mut w = world();
+    let doc: Value = serde_json::from_str(OPENAPI).unwrap();
+    for (path, ops) in doc["paths"].as_object().unwrap() {
+        for (method, op) in ops.as_object().unwrap() {
+            let sample = &op["requestBody"]["content"]["application/json"]["schema"];
+            let (method, path) = (method.to_uppercase(), path.replace("{id}", "77"));
+            let (status, v) = call(&mut w, &method, &path, sample["example"].clone());
+            assert_ne!(status, 405, "{method} {path}");
+            assert_ne!(v["error"], "There's nothing here.", "{method} {path}");
+            assert!(op["responses"].get(status.to_string()).is_some() || status == 415,
+                "{method} {path} gave {status} {v}, which isn't documented");
+        }
+    }
+}
+
+#[test]
+fn other_websites_are_kept_out_with_password_mode_off() {
+    let mut w = world();
+    let body = br#"{"profile":1}"#;
+    let start = request("POST", "/api/v1/start", body);
+    let evil = Request { origin: "http://evil.example", ..start };
+    assert_eq!(w.serve(&evil).status, 403);
+    assert_eq!(w.serve(&Request { host: "evil.example", ..start }).status, 421);
+    assert_eq!(w.serve(&Request { content_type: "text/plain", ..start }).status, 415);
+    run(&mut w, 500);
+    assert_ne!(w.app.screen, Screen::Run);
+    let ours = Request { origin: "http://192.168.1.42", ..start };
+    assert_eq!(w.serve(&ours).status, 202);
+}
+
+fn oven_file(version: [u8; 3]) -> Vec<u8> {
+    let program: Vec<u8> = (0..60_000u32).map(|i| (i * i >> 7) as u8).collect();
+    let mut f = Header::new(version, &program).to_bytes().to_vec();
+    f.extend(program);
+    f
+}
+
+#[test]
+fn oven_firmware_goes_across_the_serial_line_and_starts() {
+    let mut w = world();
+    let mut bad = oven_file([0, 2, 0]);
+    bad[40_000] ^= 1;
+    assert_eq!(w.serve(&request("POST", "/api/v1/updates", &bad)).status, 422);
+    let good = oven_file([0, 2, 0]);
+    assert_eq!(w.serve(&request("POST", "/api/v1/updates", &good)).status, 202);
+    run(&mut w, 3000);
+    assert_eq!(w.app.screen, Screen::Update);
+    assert!(get(&mut w, "/updates")["installing"]["percent"].as_u64().unwrap() > 5);
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 1})).0, 503);
+    let mut ms = 3000;
+    while w.hub.oven_update.is_some() {
+        run(&mut w, 100);
+        ms += 100;
+        assert!(ms < 60_000);
+    }
+    run(&mut w, 1000);
+    let u = get(&mut w, "/updates");
+    assert_eq!((&u["oven"], &u["last"]), (&json!("0.2.0"), &json!("installed")));
+    println!("60 KB took {ms} ms");
+}
+
+#[test]
+fn updates_wait_for_a_run_to_end() {
+    let mut w = world();
+    w.key(Key::S);
+    run(&mut w, 500);
+    assert!(w.hub.heating());
+    let r = w.serve(&request("POST", "/api/v1/updates", &oven_file([0, 2, 0])));
+    assert_eq!(r.status, 409);
+    let mut esp = vec![0u8; 400];
+    esp[0] = 0xe9;
+    esp[12] = 9;
+    esp[32..36].copy_from_slice(&0xabcd_5432u32.to_le_bytes());
+    esp[80..89].copy_from_slice(b"open-t962");
+    assert_eq!(w.serve(&request("POST", "/api/v1/updates", &esp)).status, 409);
+    w.key(Key::S);
+    run(&mut w, 500);
+    assert_eq!(w.serve(&request("POST", "/api/v1/updates", &esp)).status, 202);
+    run(&mut w, 2000);
+    assert_eq!(w.app.screen, Screen::Update);
+    run(&mut w, 12_000);
+    assert!(w.hub.online() && w.hub.oven_alive(), "Wi-Fi comes back by itself");
+    assert_eq!(w.hub.runs.len(), 1);
+}
+
+#[test]
+fn both_lists_follow_each_other() {
+    let mut w = world();
+    let mine = |w: &mut World| {
+        let list = get(w, "/profiles");
+        list.as_array().unwrap().iter().find(|p| p["name"] == "Mine 1").unwrap().clone()
+    };
+    assert_eq!(mine(&mut w)["onOven"], true);
+    assert_eq!(call(&mut w, "PUT", "/profiles/2/oven", Value::Null).0, 200);
+    run(&mut w, 500);
+    assert_eq!(w.app.name(6), "Leaded 63/37");
+    for k in [Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F3, Key::F4, Key::S] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    let before = t962_ui::profile::BUILTIN[0].temps[24];
+    assert_eq!(mine(&mut w)["temps"][24], before + 5);
+    let id = mine(&mut w)["id"].as_u64().unwrap();
+    assert_eq!(call(&mut w, "DELETE", &format!("/profiles/{id}"), Value::Null).0, 200);
+    run(&mut w, 500);
+    assert_eq!((w.app.name(5), w.app.name(6)), ("Leaded 63/37", "New curve"));
+}

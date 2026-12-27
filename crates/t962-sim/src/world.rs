@@ -1,0 +1,413 @@
+use std::cell::Cell;
+use std::collections::{BTreeMap, VecDeque};
+use t962_link::image::{self, Header};
+use t962_link::{Found, FromOven, Link, Net, NetState, ToOven};
+use t962_portal::{Body, Hub, NetCommand, Package, Request, Response, Staging, sniff};
+use t962_ui::{App, Fb, Key, Screen};
+
+const TICK: u32 = 10;
+/// 115200 baud moves 11 bytes a millisecond.
+const PER_TICK: usize = 11 * TICK as usize;
+
+thread_local!(static SEED: Cell<u32> = const { Cell::new(1) });
+
+fn rand() -> u32 {
+    SEED.with(|s| {
+        let mut x = s.get();
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        s.set(x);
+        x.wrapping_mul(0x9e37_79b1)
+    })
+}
+
+#[derive(Default)]
+struct Staged {
+    header: Option<Header>,
+    program: Vec<u8>,
+}
+
+impl Staging for Staged {
+    fn read(&mut self, at: u32, buf: &mut [u8]) {
+        buf.copy_from_slice(&self.program[at as usize..][..buf.len()])
+    }
+    fn header(&self) -> Option<Header> {
+        self.header
+    }
+}
+
+/// The oven's bootloader, taking in a new program.
+struct Loader {
+    header: Option<Header>,
+    program: Vec<u8>,
+    /// Busy erasing until then.
+    until: u32,
+}
+
+pub struct World {
+    pub app: App,
+    pub fb: Fb,
+    pub temp: f32,
+    rate: f32,
+    now: u32,
+    oven: Link<FromOven, ToOven, 4>,
+    told: u32,
+    /// Oven time since the last reading was sent.
+    untold: u32,
+    loader: Option<Loader>,
+    reboot: Option<u32>,
+    pub hub: Hub,
+    /// The Wi-Fi board is off until then.
+    board_back: Option<u32>,
+    board_update: Option<u32>,
+    flash: BTreeMap<String, Vec<u8>>,
+    staged: Staged,
+    to_oven: VecDeque<u8>,
+    to_board: VecDeque<u8>,
+    radio: VecDeque<(u32, Air)>,
+    unix: u64,
+}
+
+enum Air {
+    Net(Net),
+    Found,
+}
+
+impl World {
+    pub fn new(seed: u32) -> Self {
+        SEED.set(seed.max(1));
+        let mut app = App::new();
+        app.slots[0] = Some(crate::sample());
+        let mut hub = Hub::new(rand);
+        hub.start();
+        World {
+            app,
+            fb: Fb::new(),
+            temp: 24.0,
+            rate: 0.0,
+            now: 0,
+            oven: Link::new(rand() as u16),
+            told: 0,
+            untold: 0,
+            loader: None,
+            reboot: None,
+            hub,
+            board_back: None,
+            board_update: None,
+            flash: BTreeMap::new(),
+            staged: Staged::default(),
+            to_oven: VecDeque::new(),
+            to_board: VecDeque::new(),
+            radio: VecDeque::new(),
+            unix: 0,
+        }
+    }
+
+    pub fn set_clock(&mut self, unix: u64) {
+        self.unix = unix;
+        self.hub.clock = Some(unix.saturating_sub(self.now as u64 / 1000));
+    }
+
+    pub fn key(&mut self, k: Key) {
+        if self.loader.is_none() {
+            self.app.key(k)
+        }
+    }
+
+    pub fn show_update(&mut self, percent: u8) {
+        self.app.incoming(ToOven::BoardUpdate(percent))
+    }
+
+    /// `ui_ms` is real time, for the panel and the serial line. `oven_ms` is
+    /// how long the oven heats for, and may run faster.
+    pub fn step(&mut self, ui_ms: u32, oven_ms: u32) {
+        let n = (oven_ms / 1000).clamp(1, (ui_ms / TICK).max(1));
+        for i in 0..n {
+            let part = |all: u32| all * (i + 1) / n - all * i / n;
+            self.pass(part(ui_ms), part(oven_ms));
+        }
+        self.app.draw(&mut self.fb);
+    }
+
+    fn pass(&mut self, ui_ms: u32, oven_ms: u32) {
+        self.untold += oven_ms;
+        let mut left = oven_ms;
+        loop {
+            let dt = left.min(250);
+            let s = dt as f32 / 1000.0;
+            let want = match self.app.setpoint() {
+                Some(t) => ((t as f32 + 3.0 - self.temp) * 0.25).clamp(-1.3, 1.9),
+                None => (24.0 - self.temp) * 0.012,
+            };
+            self.rate += (want - self.rate) * (s / 5.0).min(1.0);
+            self.temp += self.rate * s;
+            self.app.advance(
+                if left == oven_ms { ui_ms } else { 0 },
+                dt,
+                (self.temp * 10.0) as i32,
+            );
+            left -= dt;
+            if left == 0 {
+                break;
+            }
+        }
+        for _ in 0..ui_ms.div_ceil(TICK) {
+            self.now += TICK;
+            self.serial();
+            self.board();
+        }
+    }
+
+    fn serial(&mut self) {
+        let wire = &mut self.to_board;
+        if self.loader.is_none() {
+            while self.oven.room() > 1
+                && let Some(m) = self.app.outgoing()
+            {
+                let _ = self.oven.send(m);
+            }
+            if self.now - self.told >= 250 || self.untold >= 1000 {
+                self.untold = 0;
+                self.told = self.now;
+                let mut s = self.app.status();
+                s.left10 = s.temp10 + 6;
+                s.right10 = s.temp10 - 6;
+                s.heat = if s.aim.is_some() { (self.rate * 50.0).clamp(0.0, 100.0) as u8 } else { 0 };
+                s.fan = if self.rate < -0.2 { 100 } else { 8 };
+                self.oven.tell(&FromOven::Status(s), &mut |b| wire.extend(b));
+            }
+        }
+        self.oven.poll(self.now, &mut |b| wire.extend(b));
+        for _ in 0..PER_TICK.min(self.to_oven.len()) {
+            let Some(b) = self.to_oven.pop_front() else {
+                break;
+            };
+            if let Some(m) = self.oven.receive(b) {
+                self.oven_hears(m)
+            }
+        }
+        if self.loader.is_none() {
+            self.app.board_alive(self.oven.alive());
+        }
+        if self.reboot.is_some_and(|t| self.now >= t) {
+            self.reboot = None;
+            self.loader = Some(Loader {
+                header: None,
+                program: Vec::new(),
+                until: 0,
+            });
+            self.oven = Link::new(rand() as u16);
+            let _ = self.oven.send(FromOven::Bootloader);
+        }
+    }
+
+    fn oven_hears(&mut self, m: ToOven) {
+        let Some(l) = &mut self.loader else {
+            let begin = matches!(m, ToOven::UpdateBegin(_));
+            self.app.incoming(m);
+            if begin && self.app.screen == Screen::Update {
+                self.reboot = Some(self.now + 400);
+            }
+            return;
+        };
+        self.app.incoming(m.clone());
+        match m {
+            ToOven::UpdateBegin(h) => {
+                l.header = Some(h);
+                l.program.clear();
+                l.until = self.now + 800;
+            }
+            ToOven::UpdateChunk { at, data } if at as usize == l.program.len() => {
+                assert!(l.until > 0);
+                l.program.extend(data)
+            }
+            _ => {}
+        }
+        let Some(h) = l.header.filter(|h| l.program.len() >= h.len as usize) else {
+            return;
+        };
+        self.oven = Link::new(rand() as u16);
+        if Header::new(h.version, &l.program) == h {
+            let old = std::mem::take(&mut self.app);
+            self.app.version = h.version;
+            self.app.slots = old.slots;
+            self.app.settings = old.settings;
+            self.loader = None;
+        } else {
+            l.header = None;
+            let _ = self.oven.send(FromOven::Bootloader);
+        }
+    }
+
+    fn board(&mut self) {
+        if let Some(t) = self.board_back {
+            self.to_board.clear();
+            if self.now >= t {
+                self.board_back = None;
+                self.hub = Hub::new(rand);
+                for (k, v) in &self.flash {
+                    self.hub.load(k, v)
+                }
+                self.hub.start();
+                self.set_clock(self.unix);
+            }
+            return;
+        }
+        for _ in 0..PER_TICK.min(self.to_board.len()) {
+            if let Some(b) = self.to_board.pop_front() {
+                self.hub.receive(b, &self.staged)
+            }
+        }
+        let wire = &mut self.to_oven;
+        self.hub.poll(self.now, &mut self.staged, &mut |b| wire.extend(b));
+        for c in self.hub.changes() {
+            match c.value {
+                Some(v) => self.flash.insert(c.key, v),
+                None => self.flash.remove(&c.key),
+            };
+        }
+        for c in self.hub.commands() {
+            self.radio(c)
+        }
+        while self.radio.front().is_some_and(|r| self.now >= r.0) {
+            match self.radio.pop_front() {
+                Some((_, Air::Net(n))) => self.hub.net_changed(n),
+                Some((_, Air::Found)) => self.hub.net_found(networks()),
+                None => {}
+            }
+        }
+        if let Some(t0) = self.board_update {
+            let p = (self.now - t0) / 40;
+            if p > 100 {
+                self.board_update = None;
+                self.board_back = Some(self.now + 1500);
+                self.to_oven.clear();
+            } else if (self.now - t0) % 200 == 0 {
+                self.hub.board_update(p as u8)
+            }
+        }
+    }
+
+    fn radio(&mut self, c: NetCommand) {
+        let net = |state, ssid: &str| Net {
+            state,
+            ssid: ssid.try_into().unwrap_or_default(),
+            ..Default::default()
+        };
+        if c != NetCommand::Scan {
+            self.radio.retain(|r| matches!(r.1, Air::Found));
+        }
+        let mut then = |ms, a| self.radio.push_back((self.now + ms, a));
+        match c {
+            NetCommand::Off => then(0, Air::Net(net(NetState::Off, ""))),
+            NetCommand::Wait => then(0, Air::Net(net(NetState::Unset, ""))),
+            NetCommand::Scan => then(1200, Air::Found),
+            NetCommand::PhoneSetup { ssid, password } => then(
+                300,
+                Air::Net(Net {
+                    setup_password: password.as_str().try_into().unwrap_or_default(),
+                    ip: [192, 168, 4, 1],
+                    ..net(NetState::PhoneSetup, &ssid)
+                }),
+            ),
+            NetCommand::Join { ssid, password } => {
+                then(0, Air::Net(net(NetState::Joining, &ssid)));
+                let near = networks().into_iter().find(|n| n.ssid == ssid.as_str());
+                let end = match near {
+                    None => net(NetState::NotFound, &ssid),
+                    Some(n) if n.locked && password.contains("wrong") => {
+                        net(NetState::WrongPassword, &ssid)
+                    }
+                    Some(n) => Net {
+                        ip: [192, 168, 1, 42],
+                        bars: n.bars,
+                        ..net(NetState::Online, &ssid)
+                    },
+                };
+                then(1800, Air::Net(end))
+            }
+        }
+    }
+
+    /// Answers one HTTP request.
+    pub fn serve(&mut self, r: &Request) -> Response {
+        if self.board_back.is_some() {
+            return error(503, "The Wi-Fi board is restarting.");
+        }
+        if (r.method, r.path) != ("POST", "/api/v1/updates") {
+            return self.hub.handle(r);
+        }
+        match self.hub.allow(r).and_then(|()| self.install(r.body)) {
+            Ok(what) => Response {
+                status: 202,
+                kind: "application/json",
+                body: Body::Bytes(format!("{{\"installing\":\"{what}\"}}").into_bytes()),
+                headers: Vec::new(),
+            },
+            Err((status, why)) => error(status, &why),
+        }
+    }
+
+    fn install(&mut self, file: &[u8]) -> Result<&'static str, (u16, String)> {
+        let bad = |e: &str| (422, e.to_string());
+        if self.board_update.is_some() || self.hub.oven_update.is_some() {
+            return Err((409, "An update is being installed.".into()));
+        }
+        match sniff(file).map_err(bad)? {
+            Package::Board => {
+                if self.hub.heating() {
+                    return Err((409, "The oven is already running.".into()));
+                }
+                self.board_update = Some(self.now + TICK);
+                Ok("board")
+            }
+            Package::Oven(_) => {
+                let h = image::check(file)
+                    .map_err(|_| bad("This firmware file is damaged. Download it again."))?;
+                self.hub.ready()?;
+                self.staged = Staged {
+                    header: Some(h),
+                    program: file[image::HEADER..].to_vec(),
+                };
+                self.hub.update_oven(h);
+                Ok("oven")
+            }
+        }
+    }
+
+    pub fn px(&self) -> *const u8 {
+        self.fb.px.as_ptr().cast()
+    }
+}
+
+fn error(status: u16, why: &str) -> Response {
+    Response {
+        status,
+        kind: "application/json",
+        body: Body::Bytes(format!("{{\"error\":\"{why}\"}}").into_bytes()),
+        headers: Vec::new(),
+    }
+}
+
+fn networks() -> Vec<Found> {
+    [("Workshop", 4, true), ("Workshop 5G", 3, true), ("Maple House", 2, true), ("Library Guest", 1, false), ("printer-setup", 1, true)]
+        .map(|(ssid, bars, locked)| Found {
+            ssid: ssid.try_into().unwrap_or_default(),
+            bars,
+            locked,
+        })
+        .into()
+}
+
+/// A request to the simulated address, for tests and the browser.
+pub fn request<'a>(method: &'a str, path: &'a str, body: &'a [u8]) -> Request<'a> {
+    Request {
+        method,
+        path,
+        host: "192.168.1.42",
+        content_type: "application/json",
+        body,
+        ..Default::default()
+    }
+}

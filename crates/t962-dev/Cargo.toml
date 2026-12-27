@@ -1,0 +1,12 @@
+[package]
+name = "t962-dev"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+t962-link = { path = "../t962-link" }
+t962-portal = { path = "../t962-portal" }
+t962-sim = { path = "../t962-sim" }
+t962-ui = { path = "../t962-ui" }
+tiny_http = "0.12"
