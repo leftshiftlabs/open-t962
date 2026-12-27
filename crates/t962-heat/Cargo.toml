@@ -1,0 +1,8 @@
+[package]
+name = "t962-heat"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+t962-link = { path = "../t962-link" }

@@ -3,7 +3,6 @@
 
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime};
-use t962_link::image::Header as Image;
 use t962_portal::{Asset, Body, Request as Ask};
 use t962_sim::World;
 use t962_ui::{Fault, Key};
@@ -89,16 +88,6 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
 
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [cmd, version, from, to] = &args[..]
-        && cmd == "pack"
-    {
-        let v: Vec<u8> = version.split('.').map(str::parse).collect::<Result<_, _>>()?;
-        let program = std::fs::read(from)?;
-        let h = Image::new(v.try_into().map_err(|_| "the version needs three numbers")?, &program);
-        h.check().map_err(|e| format!("{e:?}"))?;
-        std::fs::write(to, [&h.to_bytes()[..], &program].concat())?;
-        return Ok(println!("{to}: {} bytes for the oven", program.len()));
-    }
     let port: u16 = args.first().map_or(Ok(8620), |p| p.parse())?;
     let server = Server::http(("127.0.0.1", port))?;
     println!("Web page   http://localhost:{port}\nAPI docs   http://localhost:{port}/docs\nOven panel http://localhost:{port}/panel");

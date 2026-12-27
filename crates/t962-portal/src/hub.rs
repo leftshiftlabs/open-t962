@@ -77,7 +77,7 @@ pub struct Hub {
     pub mismatch: bool,
     pub refusal: Option<Refusal>,
     pub settings: [i16; SETTINGS],
-    slots: [Option<Curve>; SLOTS],
+    pub slots: [Option<Curve>; SLOTS],
     pub pastes: Vec<Paste>,
     pub profiles: Vec<Profile>,
     pub runs: Vec<Run>,

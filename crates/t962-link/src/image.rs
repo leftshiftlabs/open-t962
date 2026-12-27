@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub const MAGIC: [u8; 8] = *b"T962OVEN";
 pub const HEADER: usize = 32;
-/// The bootloader keeps the first 8 KB of the 128 KB flash.
-pub const MAX_LEN: u32 = 120 * 1024;
+/// The 128 KB flash starts with the bootloader, saved settings and a page for the header.
+pub const MAX_LEN: u32 = 128 * 1024 - 0x4100;
 pub const BOARD: u8 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

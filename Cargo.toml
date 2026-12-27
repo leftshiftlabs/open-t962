@@ -1,10 +1,18 @@
 [workspace]
-members = ["crates/t962-core", "crates/t962-dev", "crates/t962-link", "crates/t962-portal", "crates/t962-ui", "crates/t962-sim"]
-exclude = ["firmware", "reference"]
+members = ["crates/t962-core", "crates/t962-chip", "crates/t962-dev", "crates/t962-heat", "crates/t962-link", "crates/t962-portal", "crates/t962-ui", "crates/t962-sim"]
+exclude = ["firmware", "oven", "reference"]
 resolver = "3"
+# t962-chip tests the oven's built firmware: python3 tools/oven.py test
+default-members = ["crates/t962-core", "crates/t962-dev", "crates/t962-heat", "crates/t962-link", "crates/t962-portal", "crates/t962-sim", "crates/t962-ui"]
 
 [profile.test]
 opt-level = 1
+
+[profile.dev.package.armv4t_emu]
+opt-level = 3
+
+[profile.dev.package.t962-chip]
+opt-level = 3
 
 [profile.release]
 opt-level = "s"

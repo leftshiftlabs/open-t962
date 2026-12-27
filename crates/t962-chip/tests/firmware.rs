@@ -1,0 +1,401 @@
+//! Runs the oven's real bootloader and app against the Wi-Fi board's real code.
+//! Build them first with `python3 tools/oven.py build`.
+
+use serde_json::Value;
+use std::collections::VecDeque;
+use t962_chip::{Chip, Key};
+use t962_link::image::{HEADER, Header};
+use t962_link::{Activity, Fault};
+use t962_portal::{Body, Hub, Staging};
+
+const BUILT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../oven/target/");
+const ON_CHIP: usize = 0x4000;
+
+fn built(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{BUILT}{name}")).expect("run python3 tools/oven.py build first")
+}
+
+#[derive(Default)]
+struct Staged(Option<Header>, Vec<u8>);
+
+impl Staging for Staged {
+    fn read(&mut self, at: u32, buf: &mut [u8]) {
+        buf.copy_from_slice(&self.1[at as usize..][..buf.len()])
+    }
+    fn header(&self) -> Option<Header> {
+        self.0
+    }
+}
+
+struct Rig {
+    chip: Chip,
+    hub: Hub,
+    staged: Staged,
+    wire: VecDeque<u8>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self::with(&built("oven-flash.img"))
+    }
+
+    fn with(flash: &[u8]) -> Self {
+        let mut hub = Hub::new(|| 0x1234_5678);
+        hub.start();
+        Rig { chip: Chip::new(flash), hub, staged: Staged::default(), wire: VecDeque::new() }
+    }
+
+    /// Serial bytes take as long as they do at 115200 baud.
+    fn ms(&mut self, n: u32) {
+        for _ in 0..n {
+            let k = self.wire.len().min(11);
+            self.chip.incoming(self.wire.drain(..k));
+            self.chip.ms();
+            if self.chip.bus.now % 10 == 0 {
+                for b in std::mem::take(&mut self.chip.bus.tx) {
+                    self.hub.receive(b, &self.staged)
+                }
+                let wire = &mut self.wire;
+                self.hub.poll(self.chip.bus.now, &mut self.staged, &mut |b| wire.extend(b));
+                self.hub.changes();
+                self.hub.commands();
+            }
+        }
+        assert_eq!(self.chip.bus.faults, [""; 0]);
+    }
+
+    fn until(&mut self, limit: u32, what: impl Fn(&Self) -> bool) -> u32 {
+        let from = self.chip.bus.now;
+        while !what(self) {
+            assert!(self.chip.bus.now - from < limit, "took over {limit} ms");
+            self.ms(10)
+        }
+        self.chip.bus.now - from
+    }
+
+    fn ready(&mut self) {
+        self.until(5000, |r| r.hub.oven_alive() && r.hub.ready().is_ok());
+    }
+
+    fn press(&mut self, k: Key) {
+        self.chip.bus.down.push(k);
+        self.ms(60);
+        self.chip.bus.down.clear();
+        self.ms(200);
+    }
+
+    fn ask(&mut self, method: &str, path: &str, body: &str) -> (u16, Value) {
+        let key = self.hub.password.clone().unwrap_or_default();
+        let r = self.hub.handle(&t962_portal::Request {
+            api_key: &key,
+            ..t962_sim::request(method, path, body.as_bytes())
+        });
+        let Body::Bytes(b) = r.body else { panic!("{path}") };
+        (r.status, serde_json::from_slice(&b).unwrap_or(Value::Null))
+    }
+
+    fn flash(&mut self, file: &[u8]) {
+        let h = t962_link::image::check(file).unwrap();
+        self.staged = Staged(Some(h), file[HEADER..].to_vec());
+        self.hub.ready().unwrap();
+        self.hub.update_oven(h);
+    }
+
+    /// The start-up code fills the stack with 0xA5.
+    fn stack_left(&self) -> usize {
+        let runs = self.chip.bus.ram.chunks(4).collect::<Vec<_>>();
+        runs.split(|w| *w != [0xA5; 4]).map(|r| r.len() * 4).max().unwrap_or(0)
+    }
+
+    fn picture(&self, name: &str) {
+        if let Ok(dir) = std::env::var("PICTURES") {
+            std::fs::write(format!("{dir}/{name}.pgm"), self.chip.picture()).unwrap()
+        }
+    }
+}
+
+/// The same program under another version number.
+fn version(v: [u8; 3]) -> Vec<u8> {
+    let file = built("oven.t962");
+    let mut new = Header::new(v, &file[HEADER..]).to_bytes().to_vec();
+    new.extend(&file[HEADER..]);
+    new
+}
+
+#[test]
+fn starts_and_shows_every_kind_of_screen() {
+    let mut r = Rig::new();
+    r.ready();
+    assert_eq!(r.chip.bus.heater_ms, 1, "only before the first instruction");
+    r.ms(1500);
+    r.picture("boot");
+    r.ms(2500);
+    r.picture("home");
+    for (k, name) in [(Key::F2, "curves"), (Key::S, "home2"), (Key::F1, "bake"), (Key::S, "baking"), (Key::S, "stopped"), (Key::F3, "setup")] {
+        r.press(k);
+        r.ms(500);
+        r.picture(name);
+    }
+    assert_eq!(r.chip.bus.watchdog_resets, 0);
+    println!("stack left {}", r.stack_left());
+    assert!(r.stack_left() > 500, "{}", r.stack_left());
+}
+
+#[test]
+fn wifi_pages_fit_in_memory() {
+    use t962_link::{Found, Net, NetState};
+    let mut r = Rig::new();
+    r.ready();
+    r.press(Key::S);
+    r.press(Key::S);
+    r.press(Key::S);
+    r.hub.net_changed(Net { state: NetState::Online, ssid: "A name of thirty-two characters!".try_into().unwrap(), ip: [192, 168, 100, 142], bars: 3, ..Default::default() });
+    let look = |r: &mut Rig, k, name| {
+        r.press(k);
+        r.ms(400);
+        r.picture(name);
+    };
+    look(&mut r, Key::F4, "wifi");
+    look(&mut r, Key::F3, "qr");
+    r.press(Key::S);
+    look(&mut r, Key::F4, "password");
+    r.press(Key::S);
+    r.press(Key::F2);
+    let one = |i: u8| Found { ssid: format!("Workshop number {}", i as char).as_str().try_into().unwrap(), bars: 2, locked: true };
+    r.hub.net_found((b'a'..b'j').map(one).collect());
+    r.ms(1500);
+    r.picture("networks");
+    r.press(Key::F4);
+    look(&mut r, Key::F1, "typing");
+    for _ in 0..3 {
+        r.press(Key::S);
+        r.press(Key::F4);
+    }
+    r.press(Key::S);
+    r.hub.net_changed(Net { state: NetState::PhoneSetup, ssid: "t962-setup".try_into().unwrap(), ip: [192, 168, 4, 1], bars: 4, setup_password: "ABCD2345".try_into().unwrap() });
+    r.ms(500);
+    look(&mut r, Key::F3, "phone");
+    r.press(Key::S);
+    look(&mut r, Key::S, "settings");
+    for _ in 0..7 {
+        r.press(Key::F2);
+    }
+    look(&mut r, Key::F4, "about");
+    println!("stack left {}", r.stack_left());
+    assert!(r.stack_left() > 500, "{}", r.stack_left());
+    assert_eq!(r.chip.bus.watchdog_resets, 0);
+}
+
+/// Several minutes: `cargo test -p t962-chip -- --ignored`
+#[test]
+#[ignore]
+fn runs_a_whole_solder_curve() {
+    let mut r = Rig::new();
+    r.ready();
+    assert_eq!(r.ask("POST", "/api/v1/start", r#"{"profile":1}"#).0, 202);
+    r.ms(2000);
+    assert_eq!(r.hub.status.activity, Activity::Reflow);
+    let (mut top, mut off) = (0, 0);
+    while r.hub.status.activity == Activity::Reflow {
+        r.ms(1000);
+        let s = r.hub.status;
+        top = top.max(s.temp10);
+        // The oven can't cool as fast as the last part asks.
+        if (60..200).contains(&s.elapsed) {
+            off = off.max((s.temp10 - s.aim.unwrap_or(0) as i16 * 10).abs());
+        }
+        if s.elapsed % 30 == 0 {
+            println!("{:4} s aim {:?} temp {} heat {} fan {}", s.elapsed, s.aim, s.temp10, s.heat, s.fan);
+        }
+    }
+    r.ms(1500);
+    r.picture("done");
+    println!("{}", r.ask("GET", "/api/v1/runs", "").1);
+    println!("top {top}, off by up to {off}");
+    assert_eq!(r.hub.status.fault, None);
+    assert!(off < 100);
+}
+
+#[test]
+fn bakes_when_asked_and_stops_when_told() {
+    let mut r = Rig::new();
+    r.ready();
+    assert_eq!(r.ask("POST", "/api/v1/bake", r#"{"temp":60,"minutes":5}"#).0, 202);
+    r.until(60_000, |r| r.chip.bus.oven.temp > 58.0);
+    r.ms(20_000);
+    let s = r.hub.status;
+    assert_eq!((s.activity, s.aim), (Activity::Bake, Some(60)));
+    assert!((580..640).contains(&s.temp10), "{s:?}");
+    assert!((s.left10 - s.right10 - 20).abs() <= 10, "{s:?}");
+    assert_eq!(r.ask("POST", "/api/v1/stop", "").0, 202);
+    r.ms(300);
+    let heated = r.chip.bus.heater_ms;
+    r.ms(2000);
+    assert_eq!(r.chip.bus.heater_ms, heated);
+    assert_eq!(r.hub.status.fan, 100);
+}
+
+#[test]
+fn a_cut_off_sensor_switches_the_heater_off() {
+    let mut r = Rig::new();
+    r.ready();
+    r.ask("POST", "/api/v1/bake", r#"{"temp":100,"minutes":5}"#);
+    r.ms(5000);
+    assert!(r.chip.bus.heater_ms > 3000);
+    r.chip.bus.sensors[1] = Some(1023);
+    r.until(1500, |r| r.hub.status.fault == Some(Fault::RightSensor));
+    let heated = r.chip.bus.heater_ms;
+    r.ms(3000);
+    r.picture("fault");
+    assert_eq!(r.chip.bus.heater_ms, heated);
+    assert!(r.chip.bus.beeper_ms > 1000);
+    assert_ne!(r.ask("POST", "/api/v1/bake", r#"{"temp":100,"minutes":5}"#).0, 202);
+    r.chip.bus.sensors[1] = None;
+    r.press(Key::S);
+    r.ms(500);
+    assert_eq!(r.hub.status.fault, None);
+}
+
+#[test]
+fn a_hung_program_loses_the_heater_then_restarts() {
+    for interrupts in [true, false] {
+        let mut r = Rig::new();
+        r.ready();
+        r.ask("POST", "/api/v1/bake", r#"{"temp":100,"minutes":5}"#);
+        r.ms(4000);
+        // An endless loop in place of the program.
+        r.chip.bus.ram[0x3000..0x3004].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes());
+        use armv4t_emu::{Mode, reg};
+        let psr = 0x1F | if interrupts { 0 } else { 0x80 };
+        r.chip.cpu.reg_set(Mode::User, reg::PC, 0x4000_3000);
+        r.chip.cpu.reg_set(Mode::User, reg::CPSR, psr);
+        let heated = r.chip.bus.heater_ms;
+        r.until(2500, |r| r.chip.bus.watchdog_resets == 1);
+        let limit = if interrupts { 650 } else { 2100 };
+        assert!(r.chip.bus.heater_ms - heated < limit);
+        r.until(5000, |r| r.hub.status.activity != Activity::Bake && r.hub.oven_alive());
+        let heated = r.chip.bus.heater_ms;
+        r.ms(1000);
+        assert_eq!(r.chip.bus.heater_ms, heated);
+    }
+}
+
+#[test]
+fn settings_and_curves_survive_power_cuts() {
+    let mut r = Rig::new();
+    r.ready();
+    assert_eq!(r.ask("PUT", "/api/v1/profiles/1/oven", "").0, 200);
+    r.ms(500);
+    let kept = r.hub.slots.clone();
+    assert!(kept[0].is_some());
+    for i in 0..12 {
+        let beep = format!(r#"{{"finishBeep":{}}}"#, i as f32 / 10.0);
+        assert_eq!(r.ask("PATCH", "/api/v1/settings", &beep).0, 200);
+        r.ms(2600);
+        if i == 9 {
+            // This change is lost halfway through being written.
+            r.chip.bus.cut_after = Some(2);
+            r.ask("PATCH", "/api/v1/settings", r#"{"finishBeep":20}"#);
+            r.until(3000, |r| r.chip.bus.off);
+        }
+        r.chip.power_cycle();
+        r.hub.settings = [-1; 6];
+        r.hub.slots = Default::default();
+        r.until(6000, |r| r.hub.settings[1] == i && r.hub.slots == kept);
+        r.ready();
+    }
+    assert!(r.chip.bus.erases <= 4, "{}", r.chip.bus.erases);
+}
+
+#[test]
+fn updates_itself_without_letting_go_of_the_heater() {
+    let mut r = Rig::new();
+    r.ready();
+    r.flash(&version([9, 8, 7]));
+    r.ms(3000);
+    r.picture("updating");
+    let took = 3000 + r.until(60_000, |r| r.hub.oven_version == Some([9, 8, 7]));
+    println!("update took {took} ms");
+    r.ms(4000);
+    r.picture("updated");
+    assert_eq!(r.hub.updated, Some(true));
+    assert_eq!(r.chip.bus.heater_ms, 1);
+    let mut again = version([9, 8, 7]);
+    again.truncate(HEADER);
+    assert_eq!(r.chip.bus.flash[ON_CHIP..][..HEADER], again);
+}
+
+#[test]
+fn an_update_finishes_after_a_power_cut() {
+    for pages in [0, 1, 150] {
+        let mut r = Rig::new();
+        r.ready();
+        r.flash(&version([2, 0, 0]));
+        r.chip.bus.cut_after = Some(pages);
+        r.until(60_000, |r| r.chip.bus.off);
+        r.ms(1000);
+        r.chip.power_cycle();
+        r.until(60_000, |r| r.hub.oven_version == Some([2, 0, 0]));
+        assert!(r.chip.bus.heater_ms - r.chip.bus.floating_ms == 0);
+    }
+}
+
+#[test]
+fn an_app_that_keeps_crashing_can_be_replaced() {
+    let mut flash = built("oven-flash.img");
+    // Its first instruction jumps to itself.
+    let mut app = vec![0; 256];
+    app[..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes());
+    app[32..36].copy_from_slice(&0x4100u32.to_le_bytes());
+    flash[ON_CHIP..][..HEADER].copy_from_slice(&Header::new([1, 0, 0], &app).to_bytes());
+    flash[ON_CHIP + 256..][..256].copy_from_slice(&app);
+    let mut r = Rig::with(&flash);
+    r.staged = Staged(None, Vec::new());
+    r.until(20_000, |r| r.chip.bus.watchdog_resets == 3);
+    r.ms(1000);
+    let file = built("oven.t962");
+    r.staged = Staged(Header::parse(&file).ok(), file[HEADER..].to_vec());
+    r.until(60_000, |r| r.hub.oven_version == Some([0, 1, 0]));
+    assert_eq!(r.chip.bus.watchdog_resets, 3);
+}
+
+#[test]
+fn the_loader_reads_and_writes_the_whole_chip() {
+    let old: Vec<u8> = (0..t962_chip::FLASH as u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+    let mut c = Chip::new(&old);
+    c.run_in_ram(&built("loader.bin"));
+    let mut ask = |bytes: &[u8], want: usize| {
+        c.bus.tx.clear();
+        for part in bytes.chunks(11) {
+            c.incoming(part.iter().copied());
+            c.ms()
+        }
+        for _ in 0..30_000 {
+            if c.bus.tx.len() >= want {
+                break;
+            }
+            c.ms()
+        }
+        assert_eq!(c.bus.faults, [""; 0]);
+        std::mem::take(&mut c.bus.tx)
+    };
+    let word = |n: u32| n.to_le_bytes();
+    ask(&[], 1);
+    assert_eq!(ask(b"?", 4), b"T962");
+    let all = ask(&[b"R".as_slice(), &word(0), &word(0x20000)].concat(), 0x20004);
+    assert_eq!(all[..0x20000], old);
+    assert_eq!(all[0x20000..], word(t962_link::crc32(0, &old)));
+    assert_eq!(ask(&[b"E".as_slice(), &word(0), &word(10)].concat(), 4), word(0));
+    for at in [0, 0x1FF00] {
+        let page: Vec<u8> = (0..=255).rev().collect();
+        let w = [b"W".as_slice(), &word(at), &page, &word(t962_link::crc32(0, &page))].concat();
+        assert_eq!(ask(&w, 4), word(0));
+        let mut bad = w.clone();
+        bad[9] ^= 1;
+        assert_eq!(ask(&bad, 4), word(100));
+        assert_eq!(ask(&w, 4), word(0), "writing the same again is harmless");
+        let back = ask(&[b"R".as_slice(), &word(at), &word(256)].concat(), 260);
+        assert_eq!(back[..256], page);
+    }
+    assert!(c.bus.heater_ms <= 1);
+}

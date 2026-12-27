@@ -1,0 +1,5 @@
+MEMORY {
+  FLASH (rx) : ORIGIN = 0, LENGTH = 8K
+  RAM (rwx) : ORIGIN = 0x40000000, LENGTH = 16K - 32
+}
+INCLUDE sections.x

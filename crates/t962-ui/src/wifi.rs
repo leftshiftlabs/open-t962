@@ -118,7 +118,10 @@ impl App {
             NetState::Off => "Off",
             NetState::Unset => "Set up",
             NetState::Joining => "Joining",
-            NetState::Online => &self.net.ssid,
+            NetState::Online => {
+                let name = &self.net.ssid;
+                &name[..name.char_indices().nth(15).map_or(name.len(), |c| c.0)]
+            }
             NetState::WrongPassword => "Wrong password",
             NetState::NotFound => "Not found",
             NetState::PhoneSetup => "Phone setup",

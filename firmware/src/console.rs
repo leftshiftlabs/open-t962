@@ -6,7 +6,7 @@ use esp_hal::{Async, usb::usb_serial_jtag::UsbSerialJtag};
 use esp_println::println;
 use t962_link::NetState;
 
-use crate::{Board, restart};
+use crate::{Board, bridge, restart};
 
 const HELP: &str = "\
 status    what the board is doing
@@ -14,7 +14,8 @@ wifi      join a network: the next two lines are its name and password
 networks  look for networks
 off       turn the radio off
 password  show the web password
-restart";
+restart
+oven      connect USB to the oven's serial line, for tools/oven.py";
 
 #[embassy_executor::task]
 pub async fn run(board: &'static Board, mut usb: UsbSerialJtag<'static, Async>) {
@@ -40,6 +41,8 @@ pub async fn run(board: &'static Board, mut usb: UsbSerialJtag<'static, Async>) 
                 None => println!("Password mode is off"),
             },
             "restart" => restart(board).await,
+            "oven" if board.hub.borrow().heating() => println!("The oven is running. Stop it first."),
+            "oven" => bridge::listen(board, &mut usb).await,
             _ => println!("{HELP}"),
         }
     }

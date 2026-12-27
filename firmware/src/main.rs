@@ -1,14 +1,15 @@
 //! The oven's Wi-Fi board: `t962-portal` with a radio, a web server, flash and
 //! the serial line to the oven around it.
 //!
-//! GPIO41 and GPIO42 go to the oven's RESET and ISP pins. This firmware never
-//! touches them, so the oven can't be reset, which could switch its heater on.
+//! GPIO41 and GPIO42 go to the oven's RESET and ISP pins. Only `bridge.rs` uses
+//! them, on a command over USB: the heater may switch on while the oven is reset.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod bridge;
 mod console;
 mod disk;
 mod net;
@@ -48,6 +49,7 @@ pub struct Board {
     pub radio: Channel<NoopRawMutex, NetCommand, 8>,
     /// A firmware file is coming in.
     pub updating: Cell<bool>,
+    pub bridge: Channel<NoopRawMutex, bridge::Order, 4>,
 }
 
 pub fn now() -> u32 {
@@ -100,6 +102,7 @@ async fn main(spawner: Spawner) {
         disk: RefCell::new(disk),
         radio: Channel::new(),
         updating: Cell::new(false),
+        bridge: Channel::new(),
     });
 
     net::start(spawner, board, p.WIFI);
@@ -117,9 +120,13 @@ async fn main(spawner: Spawner) {
         .with_rx(p.GPIO1)
         .with_tx(p.GPIO2)
         .into_async();
+    let mut pins = bridge::Pins::new(p.GPIO41, p.GPIO42);
     let mut confirmed = false;
     loop {
         dog.feed();
+        if let Ok(order) = board.bridge.try_receive() {
+            bridge::run(board, &mut oven, &mut pins, &mut dog, order).await
+        }
         oven_line(board, &mut oven).await;
         let (changes, commands) = {
             let mut hub = board.hub.borrow_mut();

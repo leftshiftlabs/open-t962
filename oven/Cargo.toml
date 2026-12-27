@@ -1,0 +1,39 @@
+cargo-features = ["trim-paths"]
+
+[package]
+name = "t962-oven"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+test = false
+
+[[bin]]
+name = "app"
+path = "src/bin/app/main.rs"
+test = false
+
+[[bin]]
+name = "boot"
+test = false
+
+[[bin]]
+name = "loader"
+test = false
+
+[dependencies]
+t962-heat = { path = "../crates/t962-heat" }
+t962-link = { path = "../crates/t962-link" }
+t962-ui = { path = "../crates/t962-ui" }
+postcard = { version = "1.1", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+trim-paths = "all"
+
+[workspace]

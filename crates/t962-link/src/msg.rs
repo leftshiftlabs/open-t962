@@ -169,3 +169,68 @@ pub enum ToOven {
     UpdateBegin(crate::image::Header),
     UpdateChunk { at: u32, data: Vec<u8, CHUNK> },
 }
+
+/// [`FromOven`] as the bootloader sends it. It has 8 KB to fit in, so it leaves
+/// out the code for messages it never uses. The numbering has to match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum FromBoot {
+    Hello,
+    Status,
+    Started,
+    BakeStarted,
+    Ended,
+    Refused,
+    Slot,
+    Settings,
+    Wifi,
+    Scan,
+    Join,
+    Forget,
+    PhoneSetup,
+    Password,
+    Bootloader,
+}
+
+/// [`ToOven`] as the bootloader reads it. The contents of the others are ignored.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ToBoot {
+    Hello,
+    Net,
+    Found,
+    Password,
+    Start,
+    Bake,
+    Stop,
+    Slot,
+    Setting,
+    BoardUpdate,
+    UpdateBegin(crate::image::Header),
+    UpdateChunk { at: u32, data: Vec<u8, CHUNK> },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::Header;
+
+    #[test]
+    fn the_bootloader_speaks_the_same_language() {
+        let mut a = [0; 300];
+        let mut b = [0; 300];
+        let boot = postcard::to_slice(&FromBoot::Bootloader, &mut a).unwrap();
+        assert_eq!(boot, postcard::to_slice(&FromOven::Bootloader, &mut b).unwrap());
+
+        let h = Header::new([1, 2, 3], &[7; 90_000]);
+        let begin = postcard::to_slice(&ToOven::UpdateBegin(h), &mut a).unwrap();
+        assert_eq!(postcard::from_bytes(begin), Ok(ToBoot::UpdateBegin(h)));
+
+        let data: Vec<u8, CHUNK> = (0..=255).collect();
+        let chunk = ToOven::UpdateChunk { at: 70_000, data: data.clone() };
+        let chunk = postcard::to_slice(&chunk, &mut a).unwrap();
+        assert_eq!(postcard::from_bytes(chunk), Ok(ToBoot::UpdateChunk { at: 70_000, data }));
+
+        let other = ToOven::Net(Net { ssid: "Workshop".try_into().unwrap(), ..Default::default() });
+        let other = postcard::to_slice(&other, &mut a).unwrap();
+        assert_eq!(postcard::from_bytes(other), Ok(ToBoot::Net));
+    }
+}

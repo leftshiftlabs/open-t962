@@ -1,0 +1,8 @@
+[build]
+target = "lpc2134.json"
+
+[unstable]
+build-std = ["core"]
+build-std-features = ["compiler-builtins-mem"]
+json-target-spec = true
+trim-paths = true
