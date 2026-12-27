@@ -6,6 +6,7 @@ on:
     paths: ["firmware/bootloader/**", ".github/workflows/bootloader.yml"]
   pull_request:
     paths: ["firmware/bootloader/**"]
+  workflow_dispatch:
 permissions:
   contents: read
 
