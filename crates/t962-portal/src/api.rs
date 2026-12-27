@@ -1,0 +1,641 @@
+use crate::hub::Hub;
+use crate::{Paste, Profile, VERSION, plan, report};
+use alloc::{format, string::String, vec::Vec};
+use core::fmt::Write;
+use serde_json::{Value, json};
+use t962_link::{Activity, Fault, NetState, Refusal, ToOven};
+
+/// The parts of an HTTP request that matter here. Missing headers are empty.
+#[derive(Clone, Copy, Default)]
+pub struct Request<'a> {
+    pub method: &'a str,
+    /// Without the query.
+    pub path: &'a str,
+    pub host: &'a str,
+    pub origin: &'a str,
+    pub content_type: &'a str,
+    pub cookie: &'a str,
+    pub api_key: &'a str,
+    pub body: &'a [u8],
+}
+
+/// Files too large to pass through memory. The caller sends them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Asset {
+    Web,
+    Docs,
+    Scalar,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Body {
+    Bytes(Vec<u8>),
+    Text(&'static str),
+    Asset(Asset),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Response {
+    pub status: u16,
+    pub kind: &'static str,
+    pub body: Body,
+    pub headers: Vec<(&'static str, String)>,
+}
+
+type Reply = Result<Response, (u16, String)>;
+
+const JSON: &str = "application/json";
+
+fn ok(v: Value) -> Reply {
+    with(200, v)
+}
+
+fn with(status: u16, v: Value) -> Reply {
+    Ok(Response {
+        status,
+        kind: JSON,
+        body: Body::Bytes(serde_json::to_vec(&v).unwrap_or_default()),
+        headers: Vec::new(),
+    })
+}
+
+fn asset(a: Asset) -> Reply {
+    Ok(Response {
+        status: 200,
+        kind: if a == Asset::Scalar {
+            "text/javascript"
+        } else {
+            "text/html; charset=utf-8"
+        },
+        body: Body::Asset(a),
+        headers: Vec::new(),
+    })
+}
+
+fn no<T>(status: u16, why: impl Into<String>) -> Result<T, (u16, String)> {
+    Err((status, why.into()))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(r: &Request) -> Result<T, (u16, String)> {
+    if !r.content_type.starts_with(JSON) {
+        return no(415, "Send JSON, with Content-Type: application/json.");
+    }
+    serde_json::from_slice(r.body).map_err(|e| (400, format!("That JSON doesn't fit: {e}")))
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | x ^ y) == 0
+}
+
+/// Forgives lower case, dashes and spaces in a typed password.
+fn tidy(p: &str) -> String {
+    p.bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|b| b.to_ascii_uppercase() as char)
+        .collect()
+}
+
+/// Only plain addresses and our own name, so another site can't point its name
+/// at the oven and read the page.
+fn our_host(h: &str) -> bool {
+    let name = h.rsplit_once(':').map_or(h, |(n, _)| n);
+    name == "localhost"
+        || name.eq_ignore_ascii_case("t962.local")
+        || name.parse::<core::net::Ipv4Addr>().is_ok()
+}
+
+fn word<T: serde::Serialize>(v: T) -> Value {
+    let mut s = serde_json::to_value(v).unwrap_or_default();
+    if let Value::String(t) = &mut s
+        && let Some(c) = t.get_mut(..1)
+    {
+        c.make_ascii_lowercase()
+    }
+    s
+}
+
+fn version(v: [u8; 3]) -> String {
+    format!("{}.{}.{}", v[0], v[1], v[2])
+}
+
+const SETTINGS: [(&str, f32, f32); 6] = [
+    ("fanMinimum", 1.0, 0.0),
+    ("finishBeep", 0.1, 0.0),
+    ("leftGain", 0.01, 0.0),
+    ("leftOffset", 0.25, -100.0),
+    ("rightGain", 0.01, 0.0),
+    ("rightOffset", 0.25, -100.0),
+];
+
+impl Hub {
+    fn signed_in(&self, r: &Request) -> bool {
+        let Some(p) = &self.password else {
+            return true;
+        };
+        // Only phones that read the one-time password off the panel can reach us then.
+        if self.net.state == NetState::PhoneSetup {
+            return true;
+        }
+        if !r.api_key.is_empty() && same(p, &tidy(r.api_key)) {
+            return true;
+        }
+        r.cookie
+            .split(';')
+            .filter_map(|c| c.trim().strip_prefix("t962="))
+            .any(|c| self.sessions.iter().any(|s| same(s, c)))
+    }
+
+    fn sign_in(&mut self, password: &str) -> Option<String> {
+        if !same(self.password.as_deref()?, &tidy(password)) {
+            return None;
+        }
+        let s = self.random_text(26);
+        if self.sessions.len() == 8 {
+            self.sessions.remove(0);
+        }
+        self.sessions.push(s.clone());
+        Some(format!("t962={s}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
+    }
+
+    /// Checks everything about a request except what it asks for.
+    pub fn allow(&self, r: &Request) -> Result<(), (u16, String)> {
+        if !our_host(r.host) {
+            return no(421, "Open the oven by its address or t962.local.");
+        }
+        if !matches!(r.method, "GET" | "HEAD")
+            && !r.origin.is_empty()
+            && r.origin.strip_prefix("http://") != Some(r.host)
+        {
+            return no(403, "Requests from other websites aren't allowed.");
+        }
+        let open = matches!(
+            r.path,
+            "/" | "/docs" | "/docs/scalar.js" | "/openapi.json" | "/api/v1/login" | "/api/v1/stop" | "/api/v1/access"
+        ) || r.path.starts_with("/K/");
+        if open || self.signed_in(r) {
+            Ok(())
+        } else {
+            no(401, "Sign in with the password on the oven's Wi-Fi page.")
+        }
+    }
+
+    pub fn handle(&mut self, r: &Request) -> Response {
+        let reply = self.allow(r).and_then(|()| self.route(r));
+        reply.unwrap_or_else(|(status, error)| Response {
+            status,
+            kind: JSON,
+            body: Body::Bytes(serde_json::to_vec(&json!({ "error": error })).unwrap_or_default()),
+            headers: Vec::new(),
+        })
+    }
+
+    fn oven(&self) -> Result<(), (u16, String)> {
+        if self.mismatch {
+            no(409, "The oven's firmware doesn't match this board's. Update both.")
+        } else if !self.oven_alive() {
+            no(503, "The oven isn't answering. Is it switched on?")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether the oven can start something new, or be updated.
+    pub fn ready(&self) -> Result<(), (u16, String)> {
+        self.oven()?;
+        if self.oven_update.is_some() || self.status.activity == Activity::Updating {
+            no(409, "An update is being installed.")
+        } else if self.heating() || self.starting() {
+            no(409, "The oven is already running.")
+        } else if self.status.activity == Activity::Fault {
+            no(409, "The oven has a fault. Check it, then press S on the oven.")
+        } else {
+            Ok(())
+        }
+    }
+
+    fn tell(&mut self, m: ToOven) -> Result<(), (u16, String)> {
+        self.link
+            .send(m)
+            .or_else(|_| no(503, "The oven is busy. Try again."))
+    }
+
+    fn route(&mut self, r: &Request) -> Reply {
+        let missing = || no(404, "There's nothing here.");
+        let Some(path) = r.path.strip_prefix("/api/v1/") else {
+            return match (r.method, r.path) {
+                ("GET", "/") => asset(Asset::Web),
+                ("GET", "/docs") => asset(Asset::Docs),
+                ("GET", "/docs/scalar.js") => asset(Asset::Scalar),
+                ("GET", "/openapi.json") => Ok(Response {
+                    status: 200,
+                    kind: JSON,
+                    body: Body::Text(crate::OPENAPI),
+                    headers: Vec::new(),
+                }),
+                ("GET", p) if p.starts_with("/K/") => {
+                    let cookie = self.sign_in(&p[3..]);
+                    let mut headers = Vec::from([("Location", "/".into())]);
+                    headers.extend(cookie.map(|c| ("Set-Cookie", c)));
+                    Ok(Response {
+                        status: 303,
+                        kind: JSON,
+                        body: Body::Text(""),
+                        headers,
+                    })
+                }
+                _ => missing(),
+            };
+        };
+        let mut parts = path.split('/');
+        let (a, b, c) = (parts.next().unwrap_or(""), parts.next(), parts.next());
+        if parts.next().is_some() {
+            return missing();
+        }
+        let id = b.and_then(|b| b.parse::<u32>().ok());
+        match (r.method, a, b, c) {
+            ("GET", "status", None, _) => ok(self.status_json()),
+            ("POST", "start", None, _) => {
+                let v: Value = parse(r)?;
+                self.ready()?;
+                let id = v["profile"].as_u64().unwrap_or(0) as u32;
+                let Some(p) = self.profiles.iter().find(|p| p.id == id).cloned() else {
+                    return no(404, "There's no profile with that id.");
+                };
+                if !self.ask_start(&p) {
+                    return no(503, "The oven is busy. Try again.");
+                }
+                with(202, json!({ "starting": p.name }))
+            }
+            ("POST", "bake", None, _) => {
+                #[derive(serde::Deserialize)]
+                struct Bake {
+                    temp: u16,
+                    minutes: u16,
+                }
+                let b: Bake = parse(r)?;
+                self.ready()?;
+                if !(30..=300).contains(&b.temp) || !(1..=95).contains(&b.minutes) {
+                    return no(422, "Bake at 30 to 300 °C for 1 to 95 minutes.");
+                }
+                self.refusal = None;
+                self.tell(ToOven::Bake {
+                    temp: b.temp,
+                    secs: b.minutes * 60,
+                })?;
+                with(202, json!({ "starting": format!("Bake at {} °C", b.temp) }))
+            }
+            ("POST", "stop", None, _) => {
+                self.oven()?;
+                let _ = self.link.send_first(ToOven::Stop);
+                with(202, json!({ "stopping": true }))
+            }
+            ("GET", "pastes", None, _) => ok(json!(self.pastes)),
+            ("POST", "pastes", None, _) => {
+                let mut p: Paste = parse(r)?;
+                p.check().map_err(|e| (422, e.into()))?;
+                p.id = self.pastes.iter().map(|p| p.id).max().unwrap_or(0).max(99) + 1;
+                self.keep("paste", p.id, Some(&p));
+                self.pastes.push(p.clone());
+                with(201, json!(p))
+            }
+            (_, "pastes", Some(_), None) => {
+                let Some(i) = self.pastes.iter().position(|p| Some(p.id) == id) else {
+                    return no(404, "There's no paste with that id.");
+                };
+                match r.method {
+                    "GET" => ok(json!(self.pastes[i])),
+                    "PUT" => {
+                        let mut p: Paste = parse(r)?;
+                        p.check().map_err(|e| (422, e.into()))?;
+                        p.id = self.pastes[i].id;
+                        self.keep("paste", p.id, Some(&p));
+                        self.pastes[i] = p.clone();
+                        ok(json!(p))
+                    }
+                    "DELETE" => {
+                        if self.profiles.iter().any(|p| p.paste == id) {
+                            return no(409, "A profile still uses this paste.");
+                        }
+                        let p = self.pastes.remove(i);
+                        self.keep::<Paste>("paste", p.id, None);
+                        ok(json!({ "deleted": p.id }))
+                    }
+                    _ => no(405, "That isn't possible here."),
+                }
+            }
+            ("GET", "profiles", None, _) => {
+                let list: Vec<Value> = self.profiles.iter().map(|p| self.profile_json(p)).collect();
+                ok(json!(list))
+            }
+            ("POST", "preview", None, _) => {
+                let mut p: Profile = parse(r)?;
+                if p.name.is_empty() {
+                    p.name = "Preview".into();
+                }
+                p.prepare().map_err(|e| (422, e))?;
+                ok(self.profile_json(&p))
+            }
+            ("POST", "profiles", None, _) => {
+                let mut p = self.profile(r)?;
+                p.id = self.next_profile();
+                p.slot = None;
+                self.profiles.push(p.clone());
+                self.keep_profile(self.profiles.len() - 1);
+                with(201, self.profile_json(&p))
+            }
+            (_, "profiles", Some(_), _) => {
+                let Some(i) = self.profiles.iter().position(|p| Some(p.id) == id) else {
+                    return no(404, "There's no profile with that id.");
+                };
+                match (r.method, c) {
+                    ("GET", None) => {}
+                    ("PUT", None) => {
+                        let mut p = self.profile(r)?;
+                        (p.id, p.slot) = (self.profiles[i].id, self.profiles[i].slot);
+                        if let Some(slot) = p.slot {
+                            self.ready()?;
+                            let curve = Some(self.curve(&p));
+                            self.tell(ToOven::Slot { slot, curve })?;
+                        }
+                        self.profiles[i] = p;
+                        self.keep_profile(i);
+                    }
+                    ("DELETE", None) => {
+                        if let Some(slot) = self.profiles[i].slot {
+                            self.ready()?;
+                            self.tell(ToOven::Slot { slot, curve: None })?;
+                        }
+                        let p = self.profiles.remove(i);
+                        self.keep::<Profile>("profile", p.id, None);
+                        return ok(json!({ "deleted": p.id }));
+                    }
+                    ("PUT", Some("oven")) if self.profiles[i].slot.is_none() => {
+                        self.ready()?;
+                        let Some(slot) = self.free_slot() else {
+                            return no(409, "The oven's list is full. Take a profile off it first.");
+                        };
+                        let curve = Some(self.curve(&self.profiles[i]));
+                        self.tell(ToOven::Slot { slot, curve })?;
+                        self.profiles[i].slot = Some(slot);
+                        self.keep_profile(i);
+                    }
+                    ("DELETE", Some("oven")) => {
+                        if let Some(slot) = self.profiles[i].slot {
+                            self.ready()?;
+                            self.tell(ToOven::Slot { slot, curve: None })?;
+                            self.profiles[i].slot = None;
+                            self.keep_profile(i);
+                        }
+                    }
+                    ("PUT", Some("oven")) => {}
+                    (_, None | Some("oven")) => return no(405, "That isn't possible here."),
+                    _ => return missing(),
+                }
+                ok(self.profile_json(&self.profiles[i]))
+            }
+            ("GET", "runs", None, _) => {
+                let list = self.runs.iter().rev().map(|r| {
+                    json!({
+                        "id": r.id, "name": r.name, "profile": r.profile, "started": r.started,
+                        "result": r.result, "seconds": r.samples.len().saturating_sub(1) * r.step as usize,
+                        "report": r.paste.as_ref().map(|p| run_report(r, p)), "notes": r.notes,
+                    })
+                });
+                ok(json!(list.collect::<Vec<_>>()))
+            }
+            (_, "runs", Some(b), None) => {
+                let csv = b.strip_suffix(".csv");
+                let id = csv.unwrap_or(b).parse::<u32>().ok();
+                let run = if b == "current" {
+                    self.current.as_ref()
+                } else {
+                    self.runs.iter().find(|r| Some(r.id) == id)
+                };
+                let Some(run) = run else {
+                    return no(404, "There's no run with that id.");
+                };
+                match r.method {
+                    "GET" if csv.is_some() => {
+                        let mut t = String::from("seconds,planned,measured\n");
+                        for (i, s) in run.samples.iter().enumerate() {
+                            let secs = i * run.step as usize;
+                            let _ = write!(t, "{secs},");
+                            if let Some(p) = planned(&run.planned, secs) {
+                                let _ = write!(t, "{p:.1}");
+                            }
+                            let _ = writeln!(t, ",{:.1}", *s as f32 / 10.0);
+                        }
+                        Ok(Response {
+                            status: 200,
+                            kind: "text/csv",
+                            body: Body::Bytes(t.into_bytes()),
+                            headers: Vec::from([(
+                                "Content-Disposition",
+                                format!("attachment; filename=\"run-{}.csv\"", run.id),
+                            )]),
+                        })
+                    }
+                    "GET" => {
+                        let mut v = json!(run);
+                        v["report"] = json!(run.paste.as_ref().map(|p| run_report(run, p)));
+                        ok(v)
+                    }
+                    "PATCH" => {
+                        let v: Value = parse(r)?;
+                        let Some(n) = v["notes"].as_str().filter(|n| n.len() <= 400) else {
+                            return no(422, "Notes can be up to 400 letters.");
+                        };
+                        let Some(run) = self.runs.iter_mut().find(|r| Some(r.id) == id) else {
+                            return no(409, "Wait for this run to end.");
+                        };
+                        run.notes = n.into();
+                        let run = run.clone();
+                        self.keep("run", run.id, Some(&run));
+                        ok(json!({ "notes": run.notes }))
+                    }
+                    "DELETE" => {
+                        let Some(i) = self.runs.iter().position(|r| Some(r.id) == id) else {
+                            return no(409, "Wait for this run to end.");
+                        };
+                        let run = self.runs.remove(i);
+                        self.keep::<crate::hub::Run>("run", run.id, None);
+                        ok(json!({ "deleted": run.id }))
+                    }
+                    _ => no(405, "That isn't possible here."),
+                }
+            }
+            ("GET", "settings", None, _) => {
+                self.oven()?;
+                ok(self.settings_json())
+            }
+            ("PATCH", "settings", None, _) => {
+                let v: Value = parse(r)?;
+                self.oven()?;
+                let Some(v) = v.as_object() else {
+                    return no(400, "Send an object of settings.");
+                };
+                for (k, v) in v {
+                    let i = SETTINGS.iter().position(|s| s.0 == k);
+                    let (Some(i), Some(v)) = (i, v.as_f64()) else {
+                        return no(422, format!("There's no setting called {k}."));
+                    };
+                    let (_, scale, from) = SETTINGS[i];
+                    let raw = v as f32 / scale - from;
+                    if !(0.0..=254.0).contains(&raw) {
+                        return no(422, format!("That's out of range for {k}."));
+                    }
+                    let value = (raw + 0.5) as i16;
+                    self.tell(ToOven::Setting {
+                        index: i as u8,
+                        value,
+                    })?;
+                    self.settings[i] = value;
+                }
+                ok(self.settings_json())
+            }
+            ("GET", "wifi", None, _) => ok(self.wifi_json()),
+            ("POST", "wifi", Some("scan"), None) => {
+                self.scan();
+                with(202, json!({ "scanning": true }))
+            }
+            ("POST", "wifi", Some("join"), None) => {
+                #[derive(serde::Deserialize)]
+                struct Join {
+                    ssid: String,
+                    #[serde(default)]
+                    password: String,
+                }
+                let j: Join = parse(r)?;
+                let n = j.password.len();
+                if j.ssid.is_empty() || j.ssid.len() > 32 || n > 63 || (1..8).contains(&n) {
+                    return no(422, "Wi-Fi passwords have 8 to 63 letters.");
+                }
+                self.join(&j.ssid, &j.password);
+                with(202, json!({ "joining": j.ssid }))
+            }
+            ("GET", "access", None, _) => ok(json!({
+                "password": self.password.is_some(), "signedIn": self.signed_in(r),
+            })),
+            ("POST", "login", None, _) => {
+                let v: Value = parse(r)?;
+                if self.password.is_none() {
+                    return ok(json!({ "signedIn": true }));
+                }
+                let Some(c) = self.sign_in(v["password"].as_str().unwrap_or("")) else {
+                    return no(401, "That isn't the password on the oven's Wi-Fi page.");
+                };
+                let mut out = ok(json!({ "signedIn": true }))?;
+                out.headers.push(("Set-Cookie", c));
+                Ok(out)
+            }
+            ("POST", "logout", None, _) => {
+                let mine = |s: &String| r.cookie.contains(s.as_str());
+                self.sessions.retain(|s| !mine(s));
+                let mut out = ok(json!({ "signedIn": false }))?;
+                out.headers
+                    .push(("Set-Cookie", "t962=; Path=/; Max-Age=0".into()));
+                Ok(out)
+            }
+            ("GET", "updates", None, _) => {
+                let u = self.oven_update.as_ref();
+                ok(json!({
+                    "board": version(VERSION),
+                    "oven": self.oven_version.map(version),
+                    "installing": u.map(|(h, at)| json!({
+                        "version": version(h.version),
+                        "percent": if *at == u32::MAX { 0 } else { *at as u64 * 100 / h.len as u64 },
+                    })),
+                    "last": self.updated.map(|ok| if ok { "installed" } else { "failed" }),
+                }))
+            }
+            (_, "updates", None, _) => no(405, "Send the firmware file with POST."),
+            _ => missing(),
+        }
+    }
+
+    fn profile(&self, r: &Request) -> Result<Profile, (u16, String)> {
+        let mut p: Profile = parse(r)?;
+        p.prepare().map_err(|e| (422, e))?;
+        if p.paste.is_some() && !self.pastes.iter().any(|q| Some(q.id) == p.paste) {
+            return no(422, "There's no paste with that id.");
+        }
+        Ok(p)
+    }
+
+    fn profile_json(&self, p: &Profile) -> Value {
+        let paste = self.pastes.iter().find(|q| Some(q.id) == p.paste);
+        let mut v = json!(p);
+        v["onOven"] = json!(p.slot.is_some());
+        v["report"] = json!(paste.map(|q| plan(p, q)));
+        v
+    }
+
+    fn settings_json(&self) -> Value {
+        let mut v = json!({});
+        for ((name, scale, from), raw) in SETTINGS.iter().zip(self.settings) {
+            let x = (raw as f32 + from) * scale * 100.0;
+            v[*name] = json!((x + if x < 0.0 { -0.5 } else { 0.5 }) as i32 as f64 / 100.0);
+        }
+        v
+    }
+
+    fn wifi_json(&self) -> Value {
+        let n = &self.net;
+        let [a, b, c, d] = n.ip;
+        json!({
+            "state": word(n.state),
+            "ssid": n.ssid,
+            "address": (n.state == NetState::Online).then(|| format!("{a}.{b}.{c}.{d}")),
+            "bars": n.bars,
+            "networks": self.found,
+        })
+    }
+
+    fn status_json(&self) -> Value {
+        let s = &self.status;
+        let tenth = |t: i16| t as f64 / 10.0;
+        let on = self.oven_alive();
+        let problem = match self.refusal {
+            _ if self.mismatch => Some("The oven's firmware doesn't match this board's. Update both."),
+            None => None,
+            Some(Refusal::Busy) => Some("The oven was busy."),
+            Some(Refusal::BadCurve) => Some("The oven didn't accept that curve."),
+            Some(Refusal::BadSlot) => Some("The oven couldn't change its list during a run."),
+            Some(Refusal::BadImage) => Some("The oven didn't accept that firmware."),
+            Some(Refusal::Fault) => Some("The oven has a fault. Press S on the oven first."),
+        };
+        json!({
+            "online": on,
+            "activity": if on { word(s.activity) } else { json!("offline") },
+            "fault": s.fault.map(|f| match f {
+                Fault::LeftSensor => "The left sensor isn't warming up. Is it plugged in?",
+                Fault::RightSensor => "The right sensor isn't warming up. Is it plugged in?",
+                Fault::TooHot => "It got too hot. Unplug the oven if it keeps climbing.",
+            }),
+            "problem": problem,
+            "starting": self.starting(),
+            "temp": tenth(s.temp10),
+            "sensors": [tenth(s.left10), tenth(s.right10)],
+            "aim": s.aim,
+            "elapsed": s.elapsed,
+            "total": s.total,
+            "heat": s.heat,
+            "fan": s.fan,
+            "run": self.current.as_ref().map(|r| json!({
+                "id": r.id, "name": r.name, "profile": r.profile,
+            })),
+        })
+    }
+}
+
+fn planned(temps: &[u16], secs: usize) -> Option<f32> {
+    let i = secs / 10;
+    let a = *temps.get(i)? as f32;
+    let b = temps.get(i + 1).map_or(a, |&b| b as f32);
+    Some(a + (b - a) * (secs % 10) as f32 / 10.0)
+}
+
+fn run_report(r: &crate::hub::Run, paste: &Paste) -> crate::Report {
+    let t: Vec<f64> = r.samples.iter().map(|&t| t as f64 / 10.0).collect();
+    report(&t, r.step as f64, paste)
+}
