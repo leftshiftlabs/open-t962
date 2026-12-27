@@ -24,7 +24,7 @@ A run continues if the Wi-Fi board crashes or the network drops. The oven works 
 
 | Oven header | ESP32-S3 | Notes |
 |---|---|---|
-| 1 ISP | GPIO42 | Five 1k resistors in series from this pin to GND |
+| 1 ISP | GPIO42 | 4.7k resistor from this pin to GND. Tested with 5k, made of five 1k |
 | 2 RESET | GPIO41 | |
 | 3 TX | GPIO1 | 3.3 V |
 | 4 RX | GPIO2 | 3.3 V |
@@ -72,6 +72,7 @@ In reset and in the chip's ISP mode, P0.8 and P0.9 float. Both are active low, s
 | Status, run started, run ended, request refused | Start this curve, bake, stop |
 | Wi-Fi on or off, scan, join, forget, phone setup | Wi-Fi state, networks found |
 | Password on, off or new | The password to show |
+| Look for a new version, install it | What it found |
 | Saved curves and settings | Saved curves and settings |
 | Bootloader is waiting | Firmware |
 
@@ -79,7 +80,7 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-30 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+33 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
 
 **Wi-Fi** is the first row in Settings, and F4 on the home screen. From there:
 
@@ -89,6 +90,8 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 4. Once connected, the page shows the address, **QR** opens the web page on a phone, and **Lock** opens password mode.
 
 **Password mode** starts on, with a 12 character password made at first start. It can be turned off, and that choice is kept. **New** makes another and signs everyone out, after a second press to confirm. The QR code signs a phone in without typing.
+
+**Firmware**, in Settings, shows the version on each chip and any new release. **Look** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
 
 ## 5. Profiles, the way process engineers do it
 
@@ -103,7 +106,7 @@ The index uses the oven's own sensors. A board can run cooler than the air aroun
 
 ## 6. API
 
-Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 23 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
+Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 25 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
 
 | Rule | Reason |
 |---|---|
@@ -114,11 +117,36 @@ Everything the web page does goes through `/api/v1`. AI assistants use the same 
 
 ## 7. Updates
 
-Drop a file on the Settings page, or post it to `/api/v1/updates`. The board works out which chip it's for, and checks it before changing anything. No updates during a run.
+There are two ways in: install the newest release from GitHub, or drop a file on the Settings page (or post it to `/api/v1/updates`). Either way the board checks the file before changing anything, and nothing is updated during a run.
 
-**Wi-Fi board.** The file goes to the spare one of two app slots, then the board restarts into it. If the new firmware doesn't run for 30 seconds, the next start goes back to the old one. About 30 seconds. (Measured, including a firmware that crashes on purpose.)
+### From GitHub
 
-**Oven.** Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of the program, CRC-32 of the header. `tools/oven.py build` makes one.
+The board reads `update.txt` from the latest release a minute after it starts, then once a day. That check can be turned off. It never installs anything until someone presses the button, on the oven, on the web page or through the API.
+
+1. `update.txt` holds the version, and the size and SHA-256 of both files. Its first line is an Ed25519 signature. The board checks it with the public key built into its firmware, `crates/t962-portal/release.pub`.
+2. The board downloads both files and checks them. Nothing has changed yet.
+3. It updates itself and restarts.
+4. Once the new board firmware has proved itself, it updates the oven chip.
+
+The signature is what makes this safe. The connection is TLS 1.3, but the board doesn't check GitHub's certificate, so someone on the network could hide a new release, or offer one that isn't the newest. They can't offer their own firmware, or a version older than the one installed. (Simulated from start to finish. On hardware, the check has reached GitHub. No release has been installed yet.)
+
+### The Wi-Fi board
+
+The board has two app slots. An update goes to the spare one, so the working firmware stays where it is. The new firmware is then on trial:
+
+| If the new firmware | Then | Measured |
+|---|---|---|
+| Runs for 30 seconds and is on Wi-Fi | It is kept | 30 s |
+| Hangs on its first instruction | The bootloader's watchdog restarts the board | Old firmware back in 15 s |
+| Crashes while starting | It restarts | Back in 5 s |
+| Hangs later | The app's 15 second watchdog restarts it | Back in 33 s |
+| Can't get on the Wi-Fi in 3 minutes | It gives up and restarts | Back in 185 s |
+
+Any restart during the trial makes the bootloader go back, so this works even if the new firmware never runs a line of its own code. That needs a bootloader with rollback and a watchdog turned on, so the project builds its own from ESP-IDF 5.5.1, in `firmware/bootloader`. Updates never rewrite the bootloader. If the board can't tell which slot it is running from, it refuses updates.
+
+### The oven chip
+
+Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of the program, CRC-32 of the header. `tools/oven.py build` makes one.
 
 | Flash | Use |
 |---|---|
@@ -139,8 +167,8 @@ An update takes 14 seconds. (Measured) The bootloader also waits for a file when
 | | Used | Available |
 |---|---|---|
 | Bootloader | 6.2 KB | 8 KB |
-| App | 76 KB | 111 KB |
-| RAM, static plus deepest stack | 14.5 KB | 16 KB |
+| App | 78 KB | 111 KB |
+| RAM, static plus deepest stack | 14.6 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.
 
@@ -184,8 +212,16 @@ The crates have no hardware in them, and both firmwares use them unchanged.
 
 Installing is in the [README](README.md).
 
-## 11. Next
+## 11. Releases
 
-1. First heat: a 50 °C bake with someone beside the oven, then an empty run beside a separate thermocouple. The two sensors read 9 °C apart in a cool oven, so they need calibrating.
-2. Setup with a phone, over the oven's own network. Built, not tried with a real phone.
-3. Restoring the factory firmware with `tools/oven.py restore`. It uses the same steps as the install, but hasn't been tried.
+1. `python3 tools/release.py bump 0.2.0` sets the version everywhere, runs the tests, commits and tags.
+2. Push the commit and the tag. GitHub Actions tests everything, builds both firmwares, signs `update.txt` and publishes the release.
+
+The private half of the signing key is the repository secret `RELEASE_KEY`. Keep a copy offline: ovens only accept releases signed with it, so if it's lost, each oven has to be given a new key by hand, with a file.
+
+## 12. Next
+
+1. Installing a real release from GitHub, on both chips.
+2. First heat: a 50 °C bake with someone beside the oven, then an empty run beside a separate thermocouple. The two sensors read 9 °C apart in a cool oven, so they need calibrating.
+3. Setup with a phone, over the oven's own network. Built, not tried with a real phone.
+4. Restoring the factory firmware with `tools/oven.py restore`. It uses the same steps as the install, but hasn't been tried.

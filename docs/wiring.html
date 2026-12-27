@@ -26,7 +26,7 @@
 </head>
 <body>
 <main>
-<svg viewBox="0 0 960 610" role="img" aria-label="Oven pin 1 ISP to GPIO42, with five 1k resistors in a row from pin 1 to ground. Pin 2 RESET to GPIO41. Pin 3 TX to GPIO1. Pin 4 RX to GPIO2. Pin 5 GND to ESP GND.">
+<svg viewBox="0 0 960 610" role="img" aria-label="Oven pin 1 ISP to GPIO42, with a 4.7k resistor from pin 1 to ground. Pin 2 RESET to GPIO41. Pin 3 TX to GPIO1. Pin 4 RX to GPIO2. Pin 5 GND to ESP GND.">
   <rect class="board" x="20" y="20" width="200" height="570" rx="12"/>
   <text class="title" x="40" y="54">Oven board</text>
   <text class="sub" x="40" y="75">5-pin ISP header</text>
@@ -41,25 +41,21 @@
   <path class="wire" stroke="#2b8a3e" d="M200 440 H760"/>
   <path class="wire gnd" d="M200 540 H760"/>
 
-  <!-- resistor chain: pin 1 node, along, then down to ground -->
-  <path class="wire" stroke="#d9480f" d="M270 130 V210 H290"/>
-  <path class="wire" stroke="#8b6b34" stroke-width="3" d="M290 210 H650"/>
-  <path class="wire gnd" d="M650 210 H690 V540"/>
+  <!-- resistor: pin 1 node, along, then down to ground -->
+  <path class="wire" stroke="#d9480f" d="M270 130 V210 H425"/>
+  <path class="wire" stroke="#8b6b34" stroke-width="3" d="M425 210 H517"/>
+  <path class="wire gnd" d="M517 210 H690 V540"/>
   <path class="halo" d="M672 300 H708 M672 370 H708 M672 440 H708"/>
   <path class="over" stroke="#7048c6" d="M668 300 H712"/>
   <path class="over" stroke="#1971c2" d="M668 370 H712"/>
   <path class="over" stroke="#2b8a3e" d="M668 440 H712"/>
   <g>
-    <rect class="r" x="296" y="196" width="54" height="28" rx="6"/>
-    <rect class="r" x="370" y="196" width="54" height="28" rx="6"/>
-    <rect class="r" x="444" y="196" width="54" height="28" rx="6"/>
-    <rect class="r" x="518" y="196" width="54" height="28" rx="6"/>
-    <rect class="r" x="592" y="196" width="54" height="28" rx="6"/>
+    <rect class="r" x="431" y="193" width="80" height="34" rx="7"/>
   </g>
   <g class="label mid ohm">
-    <text x="323" y="215">1k</text><text x="397" y="215">1k</text><text x="471" y="215">1k</text><text x="545" y="215">1k</text><text x="619" y="215">1k</text>
+    <text x="471" y="215">4.7k</text>
   </g>
-  <text class="note mid" x="471" y="250">five 1k resistors end to end, from oven pin 1 to GND</text>
+  <text class="note mid" x="471" y="250">one 4.7k resistor, from oven pin 1 to GND</text>
   <circle cx="270" cy="130" r="9" fill="#d9480f"/>
   <circle cx="690" cy="540" r="9" class="gdot"/>
 

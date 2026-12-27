@@ -1,62 +1,165 @@
+<div align="center">
+
 # open t962
 
-New firmware for the T-962 reflow oven. It replaces the software on the oven's own chip and adds an ESP32-S3 that puts the oven on Wi-Fi, with a web page, an API and updates.
+**The T-962 reflow oven, with the software it should have come with.**
 
-- **On the oven:** live curves, a profile editor, baking, and Wi-Fi setup, all drawn for the 128 x 64 display.
-- **In the browser:** solder pastes with their data sheet limits, profiles built from them, live runs, and a record of each run scored against its paste.
-- **For scripts:** everything the page does, through a documented API with its docs served by the oven.
+<img src="docs/images/panel.gif" width="640" alt="The oven's display: choosing a curve, then a run climbing to its peak and cooling down">
 
-Open [docs/simulator.html](docs/simulator.html) in a browser to try the panel and the web page without an oven.
+[What you get](#what-you-get) · [Put it on your oven](#put-it-on-your-oven) · [Updates](#updates) · [API and AI assistants](#api-and-ai-assistants) · [Credits](#credits)
 
-> **This controls a mains heater.** Stay with the oven while it runs, and be ready to switch it off at the wall. Installing the oven firmware erases the factory one, so make a backup first.
+</div>
 
-[SPEC.md](SPEC.md) covers the design, the wiring, what has been tested on real hardware and what hasn't.
+The T-962 is a cheap infrared oven for soldering circuit boards. The hardware is fine. The software it ships with is hard to read, hard to trust, and can't tell you whether your board was soldered properly.
 
-## Try it on a computer
+open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP32-S3 board puts the oven on your Wi-Fi with a web page, an API and one-button updates.
 
-You need Rust and Python 3.
+> [!WARNING]
+> **This is new, and it controls a mains heater.** The firmware runs on a real oven, but so far its heat control has only been tested in simulation. Don't trust it with a board you care about yet. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
 
-    cargo run --release -p t962-dev
+## What you get
 
-That serves the web page at http://localhost:8620, the API docs at `/docs` and the oven's panel at `/panel`, with a simulated oven behind them. The password is on the panel's Wi-Fi page.
+**A display worth looking at.** Your solder curve is a mountain, and the oven climbs it. Pick a curve, change it point by point, bake at one temperature, or join your Wi-Fi, all with the five keys the oven already has.
 
-    cargo test
-    python3 tools/oven.py test    # the oven's real firmware, in an emulator
+<img src="docs/images/screens.png" width="100%" alt="Nine screens from the oven's display">
 
-## Install it on an oven
+**The same oven in your browser.** Start a run from your desk and watch it live on a phone or computer. It needs no app, account or cloud.
 
-You need an ESP32-S3 with 16 MB of flash, wired to the oven's ISP header as in [docs/wiring.html](docs/wiring.html). The oven must have an LPC2134.
+<img src="docs/images/oven.png" width="100%" alt="The web page during a run, at 208 degrees and cooling">
 
-1. Install the [Rust toolchain for the ESP32](https://github.com/esp-rs/espup) as `esp-t962` (`espup install --name esp-t962`) and `espflash`, then put the firmware on the ESP32:
+**An answer to "did that work?"** Tell it which solder paste you use. Every run is recorded and checked against the limits on that paste's data sheet: how fast it heated, how long it soaked, how long it stayed melted, and how hot it got.
 
-       sh tools/flash.sh
+<img src="docs/images/report.png" width="100%" alt="A finished run, planned against measured, with five checks against the paste's limits">
 
-2. Read the oven's factory firmware and keep the file somewhere safe. It's the only way back.
+**It keeps working.** The oven's own chip does all the heating and every safety check. If the Wi-Fi drops or the ESP32 crashes, your run carries on.
 
-       python3 tools/oven.py backup factory.bin
+### Try it without an oven
 
-3. With the oven cold, empty and switched on, install. It takes a minute and checks the backup first.
+Download [docs/simulator.html](docs/simulator.html) and open it. It's one file with the whole oven inside: the real panel, the real web page, and a pretend heater.
 
-       python3 tools/oven.py install --backup factory.bin
+## Put it on your oven
 
-4. On the oven, press F4 for Wi-Fi. After this, updates go through the web page.
+You need:
 
-## Use it with an AI assistant
+- a T-962 whose controller has an **LPC2134** chip
+- an **ESP32-S3** board with 16 MB of flash
+- a 4.7k resistor and some wire
+- a computer with Python 3 and [uv](https://docs.astral.sh/uv/)
 
-The oven is an MCP server. Its address and password are on its Wi-Fi page.
+There's nothing to compile. Get `t962-wifi-board-install.bin` and `t962-oven-install.zip` from the [latest release](https://github.com/leftshiftlabs/open-t962/releases/latest), and unzip the second one.
 
-    {
-      "mcpServers": {
-        "oven": {
-          "type": "http",
-          "url": "http://t962.local/mcp",
-          "headers": { "X-Api-Key": "the web password" }
-        }
-      }
+> [!CAUTION]
+> The oven has mains voltage inside. Unplug it before you open it, and close it up before you plug it in again.
+
+### 1. Wire it up
+
+Connect the ESP32 to the 5-pin ISP header on the oven's controller board.
+
+<img src="docs/images/wiring.png" width="640" alt="Wiring: ISP to GPIO42 with a 4.7k resistor to ground, RESET to GPIO41, TX to GPIO1, RX to GPIO2, GND to GND">
+
+### 2. Set up the ESP32
+
+Plug it into your computer and run:
+
+```sh
+uvx esptool --chip esp32s3 write-flash 0 t962-wifi-board-install.bin
+```
+
+### 3. Save the factory firmware
+
+Switch the oven on, cold and empty. This reads its chip twice and compares the two:
+
+```sh
+python3 oven.py backup factory.bin
+```
+
+**Keep that file somewhere safe.** It's the only way back to the original firmware, and nobody can give you another copy.
+
+### 4. Install
+
+```sh
+python3 oven.py install --backup factory.bin
+```
+
+It checks your backup against the oven before it changes anything, and takes about a minute. If it's interrupted, run it again.
+
+### 5. Join your Wi-Fi
+
+Press **F4** on the oven. Choose your network and type its password, or scan the code with your phone and do it there. The oven then shows its address and a QR code that opens the web page.
+
+The web page asks for a password. The oven makes one up and shows it under **Lock**, where you can also change it or turn it off.
+
+## Updates
+
+The oven looks for a new release once a day and tells you when there is one. Nothing is installed until you press the button, under **Settings, Firmware** on the oven or its web page. Both chips are updated together.
+
+It's built so an update can't leave you with a dead oven:
+
+- **Signed.** The board only installs releases signed by this project.
+- **Checked first.** Both files are downloaded and verified before anything changes.
+- **Two copies.** The ESP32 keeps its old firmware next to the new one. If the new one crashes, hangs or can't get on your Wi-Fi, the old one comes back by itself.
+- **Hard to interrupt.** If the power fails while the oven's chip is being updated, it asks for the file again when it comes back.
+
+You can turn the daily check off, or install a file you built yourself.
+
+## API and AI assistants
+
+Everything the web page does goes through an API. Its docs are on the oven, at `http://t962.local/docs`.
+
+```sh
+curl -H "X-Api-Key: YOUR-PASSWORD" http://t962.local/api/v1/status
+```
+
+The oven is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can plan a profile from a data sheet, start a run and tell you how it went:
+
+```json
+{
+  "mcpServers": {
+    "oven": {
+      "type": "http",
+      "url": "http://t962.local/mcp",
+      "headers": { "X-Api-Key": "YOUR-PASSWORD" }
     }
+  }
+}
+```
+
+An assistant can turn the heater on, so stay by the oven when you use one.
+
+## Build it yourself
+
+You need Rust and Python 3. This runs the whole thing on your computer, with a simulated oven, at http://localhost:8620:
+
+```sh
+python3 web/build.py
+cargo run --release -p t962-dev
+```
+
+| To | Run |
+|---|---|
+| test everything but the firmware | `cargo test` |
+| test the oven's real firmware in an emulator | `python3 tools/oven.py test` |
+| build and flash the ESP32 | `sh tools/flash.sh` |
+| build the oven's firmware | `python3 tools/oven.py build` |
+| publish a release | `python3 tools/release.py bump 0.3.0` |
+
+The ESP32 build needs `espflash` and [Rust for the ESP32](https://github.com/esp-rs/espup), installed with `espup install --name esp-t962`.
+
+[SPEC.md](SPEC.md) explains how it all works, and says what has been tested on real hardware and what hasn't. Every screen is in [docs/design.pen](docs/design.pen).
+
+## Credits
+
+This project stands on **[T-962-improvements](https://github.com/UnifiedEngineering/T-962-improvements)** by Werner Johansson of Unified Engineering, with Jan Pieter Waagmeester, Colin O'Flynn, Erkki Seppälä, Matthew Blythe and others. In 2014 they took this oven apart, worked out how its controller is wired, and published open firmware for it. open t962 is new code, but their work is how we knew where to start. If you'd rather not add an ESP32, or your oven has the cold junction sensor they describe, use theirs.
+
+It's also built with:
+
+- [esp-hal](https://github.com/esp-rs/esp-hal), [Embassy](https://embassy.dev) and [embedded-tls](https://github.com/drogue-iot/embedded-tls) on the ESP32, started by [ESP-IDF](https://github.com/espressif/esp-idf)'s bootloader
+- [armv4t_emu](https://github.com/daniel5151/armv4t_emu), which lets us test the oven's firmware without an oven
+- [Scalar](https://github.com/scalar/scalar) for the API docs
+- [B612](https://github.com/polarsys/b612), a typeface made for aircraft cockpits
 
 ## License
 
-GPL-3.0-only, see [LICENSE](LICENSE). The B612 font and Scalar in `web/vendor` have their own licenses beside them.
+open t962 is free software under the [GNU General Public License](LICENSE), version 3 or later. You can use it, change it, sell ovens with it and share it. If you pass on a changed version, share its source under the same terms.
 
-The hardware details were first worked out by the [T-962-improvements](https://github.com/UnifiedEngineering/T-962-improvements) project.
+As an additional permission under section 7 of that license, you may combine the ESP32 firmware with Espressif's Wi-Fi libraries, which are only published as compiled files, and pass on the result.
