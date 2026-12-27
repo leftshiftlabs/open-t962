@@ -37,6 +37,7 @@ def bump(new):
         put(path, re.sub(ours, rf'\1"{new}"', open(path).read()))
     run("python3", "crates/t962-portal/openapi.py")
     run("sh", "crates/t962-sim/build.sh")
+    run("python3", "tools/oven.py", "build")
     run("cargo", "test", "--quiet", "--locked")
     run("git", "commit", "--quiet", "--all", "-m", f"Release {new}")
     run("git", "tag", "-a", f"v{new}", "-m", f"Release {new}")

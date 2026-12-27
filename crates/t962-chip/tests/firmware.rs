@@ -354,8 +354,9 @@ fn an_app_that_keeps_crashing_can_be_replaced() {
     r.until(20_000, |r| r.chip.bus.watchdog_resets == 3);
     r.ms(1000);
     let file = built("oven.t962");
-    r.staged = Staged(Header::parse(&file).ok(), file[HEADER..].to_vec());
-    r.until(60_000, |r| r.hub.oven_version == Some([0, 1, 0]));
+    let header = Header::parse(&file).unwrap();
+    r.staged = Staged(Some(header), file[HEADER..].to_vec());
+    r.until(60_000, |r| r.hub.oven_version == Some(header.version));
     assert_eq!(r.chip.bus.watchdog_resets, 3);
 }
 
