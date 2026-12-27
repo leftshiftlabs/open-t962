@@ -502,7 +502,7 @@ impl App {
             }
             (Pick, S) => self.go(Home),
             (About | Firmware, S) => self.go(Setup),
-            (Firmware, F1) if self.can_look() => self.say(FromOven::CheckUpdate),
+            (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
             (Firmware, F4) if matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
             (Run | Baking, S) => self.stop(),
             (Done | Fault, S) => {
@@ -739,7 +739,7 @@ impl App {
         }
     }
 
-    pub(crate) fn can_look(&self) -> bool {
+    pub(crate) fn can_check(&self) -> bool {
         self.board && self.net.state == NetState::Online && self.news != News::Checking
     }
 

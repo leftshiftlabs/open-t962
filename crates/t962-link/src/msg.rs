@@ -110,7 +110,7 @@ pub enum FromOven {
     Password(PasswordKey),
     /// The bootloader is running and waits for a program.
     Bootloader,
-    /// Look for a new release.
+    /// Check for a new release.
     CheckUpdate,
     /// Install the release that was found, on both chips.
     InstallUpdate,

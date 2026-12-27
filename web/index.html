@@ -312,11 +312,11 @@ const pages = {
     main.innerHTML = `<div class="head"><h1>Settings</h1></div><div class="two"><div>
       <form id="oven"><h2>Oven</h2>${s ? `<div class="fields" style="margin-top:12px">${s.fahrenheit == null ? "" : `<label class="wide">Show temperatures in<select name="fahrenheit"><option value="false">Celsius</option><option value="true" ${s.fahrenheit ? "selected" : ""}>Fahrenheit</option></select></label>`}${rows.map(([k, n, a, b, st]) => `<label>${n}<input name="${k}" type="number" min="${a}" max="${b}" step="${st}" data-c="${s[k]}" value="${k.endsWith("Offset") ? rate(s[k]) : s[k]}" required></label>`).join("")}</div><div class="acts"><button>Save settings</button></div>` : '<p class="soft">The oven isn\'t answering.</p>'}</form>
       <section style="margin-top:40px"><h2>Firmware</h2><div id="fw"></div>
-      <label class="tick"><input type="checkbox" id="auto" ${up.automatic ? "checked" : ""}> Look for new versions once a day</label>
+      <label class="tick"><input type="checkbox" id="auto" ${up.automatic ? "checked" : ""}> Check for new versions once a day</label>
       <details><summary>Install from a file</summary><p class="soft small" style="margin:10px 0">Drop a file for either chip here and it goes to the right place.</p>
       <div class="drop" id="drop"><input type="file" id="file" accept=".bin,.t962" aria-label="Firmware file"><button id="install" disabled>Install</button><p id="upsay" role="status"></p></div></details></section></div>
       <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, open Settings, then Wi-Fi, on the oven.</p></section>
-      <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, under Lock on the oven's Wi-Fi page.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
+      <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, under Pass on the oven's Wi-Fi page.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
       <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">An assistant that speaks MCP can plan profiles, start runs and read the results. Give it this address${access.password ? " and the web password as <code>X-Api-Key</code>" : ""}:</p><p style="margin-top:8px"><code>http://${wifi.state === "online" ? wifi.address : "t962.local"}/mcp</code></p><p class="soft small" style="margin-top:8px">It can switch the heater on, so stay near the oven when you use one.</p></section></div></div>`;
     if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
@@ -338,10 +338,10 @@ const pages = {
         ? `<p style="margin-top:10px"><b>${lost ? "Restarting the Wi-Fi board" : steps[now.step]}${now?.version ? " " + now.version : ""}</b></p><progress max="100" ${now?.percent != null ? `value="${now.percent}"` : ""} style="margin:10px 0 6px"></progress><p class="soft small">Leave the oven switched on. If the new firmware doesn't work, the old one comes back.</p>`
         : `<dl class="vers">${old.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
           <p role="status">${u.checking ? "Asking GitHub" : u.problem ? `<span class="bad">${esc(u.problem)}</span>` : u.latest?.newer ? `<b>Version ${u.latest.version} is out.</b> <a href="${esc(u.latest.page)}" target="_blank" rel="noopener">What's new</a>` : u.latest ? "Both are up to date." : ""}</p>
-          <div class="acts">${u.latest?.newer ? `<button class="main" id="get">Update both to ${u.latest.version}</button>` : ""}<button id="look" ${u.checking ? "disabled" : ""}>${u.checking ? "Looking for updates" : "Look for updates"}</button></div>`;
+          <div class="acts">${u.latest?.newer ? `<button class="main" id="get">Update both to ${u.latest.version}</button>` : ""}<button id="check" ${u.checking ? "disabled" : ""}>${u.checking ? "Checking for updates" : "Check for updates"}</button></div>`;
       if ($("fw").dataset.html === html) return;
       $("fw").dataset.html = html; $("fw").innerHTML = html;
-      if ($("look")) $("look").onclick = attempt(async () => { await api("POST", "/updates/check"); await follow() });
+      if ($("check")) $("check").onclick = attempt(async () => { await api("POST", "/updates/check"); await follow() });
       if ($("get")) $("get").onclick = attempt(async () => { await api("POST", "/updates/install"); await follow() });
     };
     const follow = async () => {
@@ -442,7 +442,7 @@ async function showRun(id) {
 function gate() {
   if ($("gate")) return;
   tickPage = null; $("nav").hidden = true;
-  main.innerHTML = `<form class="gate" id="gate"><h1>Sign in to the oven</h1><p>On the oven, open Settings, Wi-Fi, then Lock. The password is on the screen.</p><label>Password<input name="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required autofocus></label><button class="main big">Sign in</button></form>`;
+  main.innerHTML = `<form class="gate" id="gate"><h1>Sign in to the oven</h1><p>On the oven, open Settings, Wi-Fi, then Pass. The password is on the screen.</p><label>Password<input name="password" autocomplete="current-password" autocapitalize="characters" spellcheck="false" required autofocus></label><button class="main big">Sign in</button></form>`;
   $("gate").onsubmit = attempt(async e => { await api("POST", "/login", { password: e.target.password.value }); start() });
 }
 async function setup(w) {

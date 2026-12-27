@@ -562,7 +562,7 @@ impl Hub {
             ("PATCH", "updates", None, _) => {
                 let v: Value = parse(r)?;
                 let Some(on) = v["automatic"].as_bool() else {
-                    return no(422, "Say whether to look for new versions, true or false.");
+                    return no(422, "Say whether to check for new versions, true or false.");
                 };
                 self.set_automatic(on);
                 ok(self.updates_json())

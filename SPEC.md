@@ -72,7 +72,7 @@ In reset and in the chip's ISP mode, P0.8 and P0.9 float. Both are active low, s
 | Status, run started, run ended, request refused | Start this curve, bake, stop |
 | Wi-Fi on or off, scan, join, forget, phone setup | Wi-Fi state, networks found |
 | Password on, off or new | The password to show |
-| Look for a new version, install it | What it found |
+| Check for a new version, install it | What it found |
 | Saved curves and settings | Saved curves and settings |
 | Bootloader is waiting | Firmware |
 
@@ -85,15 +85,15 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 **Wi-Fi** is the first row in Settings, and F4 on the home screen. From there:
 
 1. **On** starts the radio.
-2. **Find** lists networks. Pick one and type its password. Four keys each hold a group of letters, and each press narrows it, so any character takes at most four presses.
+2. **Scan** lists networks. Pick one and type its password. Four keys each hold a group of letters, and each press narrows it, so any character takes at most four presses.
 3. **Phone** shows a QR code instead. The phone joins a temporary network with a one-time password, and a page asks for the home network.
-4. Once connected, the page shows the address, **QR** opens the web page on a phone, and **Lock** opens password mode.
+4. Once connected, the page shows the address, **QR** opens the web page on a phone, and **Pass** opens password mode.
 
 **Password mode** starts on, with a 12 character password made at first start. It can be turned off, and that choice is kept. **New** makes another and signs everyone out, after a second press to confirm. The QR code signs a phone in without typing.
 
 **Degrees**, in Settings, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.
 
-**Firmware**, in Settings, shows the version on each chip and any new release. **Look** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
+**Firmware**, in Settings, shows the version on each chip and any new release. **Check** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
 
 ## 5. Profiles, the way process engineers do it
 

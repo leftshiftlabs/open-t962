@@ -61,7 +61,7 @@ schemas = {
         networks=arr(obj(ssid=S, bars=I, locked=B))),
     "Updates": obj(board=about(S, "Version on the Wi-Fi board"), oven=about(maybe(S), "Version on the oven"), 
         latest=about(maybe(obj(version=S, newer=about(B, "Whether either chip has something older"), page=about(S, "Its page on GitHub"))), "The newest release, once one has been found"),
-        checking=B, checked=about(maybe(I), "Unix time of the last answer from GitHub"), automatic=about(B, "Whether to look once a day. Nothing is installed without being asked for."),
+        checking=B, checked=about(maybe(I), "Unix time of the last answer from GitHub"), automatic=about(B, "Whether to check once a day. Nothing is installed without being asked for."),
         installing=maybe(obj(step=about({"type": "string", "enum": ["download", "board", "oven"]}, "Downloading, starting the Wi-Fi board's new firmware, or sending the oven its own"), version=maybe(S), percent=maybe(I))),
         last=maybe({"type": "string", "enum": ["installed", "failed"]}), problem=about(maybe(S), "What went wrong last time")),
 }
@@ -89,7 +89,7 @@ paths = {
     "/runs/{id}.csv": {"get": op("Runs", "Download a run", S, 404, idp=S, kind="text/csv")},
     "/settings": {"get": op("Oven", "Read settings", ref("Settings"), 503), "patch": op("Oven", "Change settings", ref("Settings"), 400, 422, 503, send=body(ref("Settings")))},
     "/wifi": {"get": op("Wi-Fi", "Read Wi-Fi", ref("Wifi"))},
-    "/wifi/scan": {"post": op("Wi-Fi", "Look for networks", obj(scanning=B), code="202", text="Read `/wifi` a few seconds later for the list.")},
+    "/wifi/scan": {"post": op("Wi-Fi", "Scan for networks", obj(scanning=B), code="202", text="Read `/wifi` a few seconds later for the list.")},
     "/wifi/join": {"post": op("Wi-Fi", "Join a network", obj(joining=S), 422, send=body(obj("ssid", ssid=S, password=S)), code="202")},
     "/access": {"get": op("Password", "Check access", obj(password=about(B, "Whether password mode is on"), signedIn=B), open=True)},
     "/login": {"post": op("Password", "Sign in", obj(signedIn=B), 401, open=True, send=body({**obj("password", password=S), "example": {"password": "ABCD-2345-EFGH"}}), text="Sets a cookie. Scripts can send the password as `X-Api-Key` instead.")},
@@ -97,8 +97,8 @@ paths = {
     "/updates": {"get": op("Updates", "Read versions", ref("Updates")),
         "post": op("Updates", "Install firmware", obj(installing=S), 409, 422, code="202", send={"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
             text="Takes the file for either chip and works out which it is for. The file is checked before anything is changed."),
-        "patch": op("Updates", "Look for releases daily, or don't", ref("Updates"), 400, 422, send=body(obj("automatic", automatic=B)))},
-    "/updates/check": {"post": op("Updates", "Look for a new release", obj(checking=B), 503, code="202", text="Asks GitHub. Read `/updates` a few seconds later.")},
+        "patch": op("Updates", "Check for releases daily, or don't", ref("Updates"), 400, 422, send=body(obj("automatic", automatic=B)))},
+    "/updates/check": {"post": op("Updates", "Check for a new release", obj(checking=B), 503, code="202", text="Asks GitHub. Read `/updates` a few seconds later.")},
     "/updates/install": {"post": op("Updates", "Install the latest release", obj(installing=S), 409, code="202",
         text="Downloads the release, checks its signature, and updates the Wi-Fi board and then the oven. The board restarts on the way, and goes back to its old firmware if the new one doesn't work. Follow it in `/updates`.")},
 }
@@ -154,10 +154,10 @@ tools = [
     tool("get_settings", "Read settings", "Sensor calibration, slowest fan speed, the finish beep, and whether the oven shows °F."),
     tool("change_settings", "Change settings", "Changes only what is given. The gains and offsets change what every temperature means, so ask before touching them.", "risky", **given("Settings")),
     tool("get_wifi", "Read Wi-Fi", "The network, signal and address, and the networks found by the last `find_networks`."),
-    tool("find_networks", "Look for networks", "Starts a search. Read `get_wifi` about 5 seconds later.", "sets"),
+    tool("find_networks", "Scan for networks", "Starts a search. Read `get_wifi` about 5 seconds later.", "sets"),
     tool("join_network", "Join a network", "Moves the oven to another Wi-Fi network. This connection ends, and the oven gets a new address.", "risky", "ssid", ssid=S, password=about(S, "Empty for an open network")),
     tool("get_versions", "Read firmware versions", "Versions on both chips, the latest release that was found, and the state of an update."),
-    tool("look_for_update", "Look for a new release", "Asks GitHub for the latest release. Read `get_versions` about 10 seconds later.", "sets"),
+    tool("check_for_update", "Check for a new release", "Asks GitHub for the latest release. Read `get_versions` about 10 seconds later.", "sets"),
     tool("install_update", "Install the latest release", "Updates the firmware on both chips, which takes about two minutes. The oven can't be used and this connection drops for a while. Ask first. Refused during a run. Follow it with `get_versions`.", "risky"),
 ]
 line = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))

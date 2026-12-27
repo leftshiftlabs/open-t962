@@ -204,21 +204,21 @@ impl App {
                 ("Wi-Fi is off", ["On", "", "", ""])
             }
             NetState::Unset | NetState::PhoneSetup => {
-                small(fb, "Find your network,", "or use your phone.");
-                ("Set up Wi-Fi", ["Off", "Find", "Phone", ""])
+                small(fb, "Scan for networks,", "or use your phone.");
+                ("Set up Wi-Fi", ["Off", "Scan", "Phone", ""])
             }
             NetState::Joining => {
                 let dots = &"..."[..(age / 400 % 4) as usize];
                 fb.label(&SMALL, format_args!("Joining{dots}"), 2, 26, Left);
-                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+                (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::WrongPassword => {
                 small(fb, "Wrong password.", "Find it again to retry.");
-                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+                (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::NotFound => {
-                small(fb, "Out of range.", "Still looking.");
-                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+                small(fb, "Out of range.", "Still trying.");
+                (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::Online => {
                 fb.label(&BOLD, Ip(self.net.ip), 2, 27, Left);
@@ -228,7 +228,7 @@ impl App {
                     "Password off"
                 };
                 fb.label(&SMALL, lock, 2, 38, Left);
-                (&self.net.ssid, ["Off", "Find", "QR", "Lock"])
+                (&self.net.ssid, ["Off", "Scan", "QR", "Pass"])
             }
         };
         let end = title.char_indices().nth(15).map_or(title.len(), |c| c.0);
@@ -277,7 +277,7 @@ impl App {
                     fb.glow(64 - c * r / 127, 51 + s * r / 127, 66 - r)
                 }
             }
-            fb.label(&BOLD, "Looking", 64, 26, Center);
+            fb.label(&BOLD, "Scanning", 64, 26, Center);
         } else {
             fb.text(&BOLD, "No networks found", 64, 24, Center, true);
             fb.text(&SMALL, "Move the oven closer to your router.", 64, 36, Center, true);

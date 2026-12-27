@@ -11,7 +11,7 @@ use crate::{Board, bridge, restart};
 const HELP: &str = "\
 status    what the board is doing
 wifi      join a network: the next two lines are its name and password
-networks  look for networks
+networks  scan for networks
 off       turn the radio off
 password  show the web password
 restart

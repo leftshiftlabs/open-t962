@@ -544,7 +544,7 @@ impl App {
         fb.rect(0, 3, 84, 46, false);
         match self.news {
             News::New(v) => fb.label(&BOLD, format_args!("{} is out", Dots(v)), 2, 13, Left),
-            News::Checking => fb.label(&BOLD, "Looking", 2, 13, Left),
+            News::Checking => fb.label(&BOLD, "Checking", 2, 13, Left),
             News::Current => fb.label(&BOLD, "Up to date", 2, 13, Left),
             News::NoAnswer => fb.label(&BOLD, "No answer", 2, 13, Left),
             News::NotInstalled => fb.label(&BOLD, "Didn't install", 2, 13, Left),
@@ -559,8 +559,10 @@ impl App {
         if self.news == News::NotInstalled {
             fb.label(&SMALL, "The web page says why.", 2, 47, Left);
         }
-        let look = if self.can_look() { "Look" } else { "" };
-        keys(fb, [look, "", "", ""], "Back");
+        keys(fb, [""; 4], "Back");
+        if self.can_check() {
+            fb.text(&SMALL, "Check", 2, 62, Left, true);
+        }
         if new {
             fb.text(&SMALL, "Install", 82, 62, Center, true);
         }

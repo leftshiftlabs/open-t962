@@ -74,7 +74,7 @@ pub async fn run(board: &'static Board, home: Stack<'static>) {
                 let found = check(home, &url).await;
                 match &found {
                     Ok(r) => println!("Latest release: {:?}", r.version),
-                    Err(e) => println!("Looking for a release failed: {e}"),
+                    Err(e) => println!("Checking for a release failed: {e}"),
                 }
                 board.hub.borrow_mut().checked(found)
             }

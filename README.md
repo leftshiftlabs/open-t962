@@ -87,11 +87,11 @@ It checks your backup against the oven before it changes anything, and takes abo
 
 Press **F4** on the oven. Choose your network and type its password, or scan the code with your phone and do it there. The oven then shows its address and a QR code that opens the web page.
 
-The web page asks for a password. The oven makes one up and shows it under **Lock**, where you can also change it or turn it off.
+The web page asks for a password. The oven makes one up and shows it under **Pass**, where you can also change it or turn it off.
 
 ## Updates
 
-The oven looks for a new release once a day and tells you when there is one. Nothing is installed until you press the button, under **Settings, Firmware** on the oven or its web page. Both chips are updated together.
+The oven checks for a new release once a day and tells you when there is one. Nothing is installed until you press the button, under **Settings, Firmware** on the oven or its web page. Both chips are updated together.
 
 It's built so an update can't leave you with a dead oven:
 

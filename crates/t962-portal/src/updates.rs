@@ -40,7 +40,7 @@ pub(crate) struct Trial {
 }
 
 pub struct Updates {
-    /// Look once a day. Nothing is installed without being asked for.
+    /// Check once a day. Nothing is installed without being asked for.
     pub automatic: bool,
     /// Which of the two firmware slots is running. Set before `start`.
     pub running: u32,
@@ -131,7 +131,7 @@ impl Hub {
         let no = |s: &str| Err((409, s.into()));
         let (board, oven) = self.outdated();
         if self.updates.work == Work::Checking {
-            return no("Still looking for a new version. Try again in a moment.");
+            return no("Still checking for a new version. Try again in a moment.");
         }
         if self.busy_updating() || self.oven_update.is_some() || self.status.activity == Activity::Updating {
             return no("An update is being installed.");
