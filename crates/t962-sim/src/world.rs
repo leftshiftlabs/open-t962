@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, VecDeque};
 use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
 use t962_link::{Found, FromOven, Link, Net, NetState, ToOven};
-use t962_portal::{Body, Hub, NetCommand, Package, Request, Response, Staging, sniff};
+use t962_portal::release::{File, Release};
+use t962_portal::{Body, Fetch, Hub, NetCommand, Package, Request, Response, Staging, VERSION, sniff};
 use t962_ui::{App, Fb, Key, Screen};
 
 const TICK: u32 = 10;
@@ -65,6 +66,14 @@ pub struct World {
     /// The Wi-Fi board is off until then.
     board_back: Option<u32>,
     board_update: Option<u32>,
+    /// The newest version on GitHub. `None` when GitHub can't be reached.
+    pub released: Option<[u8; 3]>,
+    /// What the board is getting from there, since when.
+    fetch: Option<(u32, Fetch)>,
+    slot: u32,
+    /// The next firmware for the board won't start.
+    pub dud: bool,
+    booted: u32,
     flash: BTreeMap<String, Vec<u8>>,
     staged: Staged,
     to_oven: VecDeque<u8>,
@@ -101,6 +110,11 @@ impl World {
             hub,
             board_back: None,
             board_update: None,
+            released: Some(VERSION),
+            fetch: None,
+            slot: 0,
+            dud: false,
+            booted: 0,
             flash: BTreeMap::new(),
             staged: Staged::default(),
             to_oven: VecDeque::new(),
@@ -253,10 +267,13 @@ impl World {
             self.to_board.clear();
             if self.now >= t {
                 self.board_back = None;
+                self.booted = self.now;
+                self.slot ^= !std::mem::take(&mut self.dud) as u32;
                 self.hub = Hub::new(rand);
                 for (k, v) in &self.flash {
                     self.hub.load(k, v)
                 }
+                self.hub.updates.running = self.slot;
                 self.hub.start();
                 self.set_clock(self.unix);
             }
@@ -269,12 +286,7 @@ impl World {
         }
         let wire = &mut self.to_oven;
         self.hub.poll(self.now, &mut self.staged, &mut |b| wire.extend(b));
-        for c in self.hub.changes() {
-            match c.value {
-                Some(v) => self.flash.insert(c.key, v),
-                None => self.flash.remove(&c.key),
-            };
-        }
+        self.store();
         for c in self.hub.commands() {
             self.radio(c)
         }
@@ -285,15 +297,70 @@ impl World {
                 None => {}
             }
         }
+        if self.now - self.booted == 5000 && self.hub.settled() {
+            self.hub.trusted()
+        }
+        if let Some(f) = self.hub.to_fetch() {
+            self.fetch = Some((self.now, f))
+        }
+        self.fetch();
         if let Some(t0) = self.board_update {
             let p = (self.now - t0) / 40;
             if p > 100 {
                 self.board_update = None;
+                self.hub.start_trial(false);
+                self.store();
                 self.board_back = Some(self.now + 1500);
                 self.to_oven.clear();
             } else if (self.now - t0) % 200 == 0 {
                 self.hub.board_update(p as u8)
             }
+        }
+    }
+
+    fn store(&mut self) {
+        for c in self.hub.changes() {
+            match c.value {
+                Some(v) => self.flash.insert(c.key, v),
+                None => self.flash.remove(&c.key),
+            };
+        }
+    }
+
+    /// Plays the part of GitHub.
+    fn fetch(&mut self) {
+        let Some((t0, f)) = &self.fetch else { return };
+        let age = self.now - t0;
+        match f {
+            Fetch::Check(_) if age >= 1500 => {
+                let file = |name: &str| File { name: name.into(), size: 60_000, sha256: [0; 32] };
+                let found = self.released.map(|version| Release {
+                    version,
+                    board: file("board.bin"),
+                    oven: file("oven.t962"),
+                });
+                self.hub.checked(found.ok_or("GitHub can't be found. Is there internet?"));
+                self.fetch = None;
+            }
+            Fetch::Install { release, board, oven } if age >= 4000 => {
+                let (version, board, oven) = (release.version, *board, *oven);
+                self.fetch = None;
+                if self.released.is_none() {
+                    return self.hub.not_installed("The connection to GitHub was lost.".into());
+                }
+                if oven {
+                    let program: Vec<u8> = (0..60_000u32).map(|i| (i * i >> 7) as u8).collect();
+                    self.staged = Staged { header: Some(Header::new(version, &program)), program };
+                }
+                self.hub.downloaded(board, oven);
+                if board {
+                    self.store();
+                    self.board_back = Some(self.now + 1500);
+                    self.to_oven.clear();
+                }
+            }
+            Fetch::Install { .. } => self.hub.downloading((age / 40) as u8),
+            _ => {}
         }
     }
 

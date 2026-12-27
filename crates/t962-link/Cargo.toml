@@ -2,7 +2,7 @@
 name = "t962-link"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 heapless = { version = "0.9", default-features = false, features = ["serde"] }

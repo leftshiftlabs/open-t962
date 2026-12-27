@@ -280,6 +280,8 @@ impl Hub {
             "find_networks" => ("POST", "wifi/scan".into(), &none),
             "join_network" => ("POST", "wifi/join".into(), &args),
             "get_versions" => ("GET", "updates".into(), &none),
+            "look_for_update" => ("POST", "updates/check".into(), &none),
+            "install_update" => ("POST", "updates/install".into(), &none),
             _ => return fail(200, -32602, format!("Unknown tool: {}", quote(name))),
         };
         let (ok, _, mut text) = self.call(r, method, &path, body);

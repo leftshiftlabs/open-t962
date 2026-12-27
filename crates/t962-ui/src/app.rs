@@ -4,11 +4,11 @@ use crate::typing::Typing;
 use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
 use t962_link::{
-    self as link, Activity, End, Fault, Found, FromOven, Net, NetState, PasswordKey, Refusal,
+    self as link, Activity, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
     SLOTS, Status, ToOven,
 };
 
-pub const VERSION: link::Version = [0, 1, 0];
+pub const VERSION: link::Version = link::version(env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -39,6 +39,7 @@ pub enum Screen {
     Scan,
     Password,
     Update,
+    Firmware,
 }
 
 pub struct Setting {
@@ -79,8 +80,8 @@ pub const SETTINGS: [Setting; 6] = [
         max: 200,
     },
 ];
-/// Wi-Fi comes first and About last.
-pub const SETUP_ROWS: usize = SETTINGS.len() + 2;
+/// Wi-Fi comes first, then the settings, Firmware and About.
+pub const SETUP_ROWS: usize = SETTINGS.len() + 3;
 
 pub const BAKE_MIN: i32 = 30;
 pub const BAKE_MAX: i32 = 300;
@@ -121,6 +122,8 @@ pub struct App {
     pub hist_len: usize,
     /// Whether the Wi-Fi board is answering.
     pub board: bool,
+    pub board_version: link::Version,
+    pub news: News,
     pub net: Net,
     pub net_at: u32,
     pub found: Vec<Found, 10>,
@@ -168,6 +171,8 @@ impl App {
             hist: [0; 128],
             hist_len: 0,
             board: false,
+            board_version: [0; 3],
+            news: News::Unknown,
             net: Net {
                 state: NetState::Off,
                 ssid: String::new(),
@@ -421,6 +426,7 @@ impl App {
             (Setup, F2) => self.row = (self.row + 1).min(SETUP_ROWS - 1),
             (Setup, F3 | F4) => match self.row.checked_sub(1).map(|i| (i, SETTINGS.get(i))) {
                 None => self.go(Wifi),
+                Some((i, None)) if i == SETTINGS.len() => self.go(Firmware),
                 Some((_, None)) => self.go(About),
                 Some((i, Some(s))) => {
                     let v = &mut self.settings[i];
@@ -443,7 +449,9 @@ impl App {
                 self.go(Home)
             }
             (Pick, S) => self.go(Home),
-            (About, S) => self.go(Setup),
+            (About | Firmware, S) => self.go(Setup),
+            (Firmware, F1) if self.can_look() => self.say(FromOven::CheckUpdate),
+            (Firmware, F4) if matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
             (Run | Baking, S) => self.stop(),
             (Done | Fault, S) => {
                 self.guest = None;
@@ -516,6 +524,7 @@ impl App {
         self.sync = if alive { 0 } else { SYNCED };
         if !alive {
             self.net = Net::default();
+            self.news = News::Unknown;
             if matches!(
                 self.screen,
                 Screen::Networks | Screen::Typing | Screen::Scan | Screen::Password
@@ -555,7 +564,8 @@ impl App {
     pub fn incoming(&mut self, m: ToOven) {
         match m {
             // The board says this when it starts, often too soon to be missed.
-            ToOven::Hello { .. } => {
+            ToOven::Hello { version, .. } => {
+                self.board_version = version;
                 self.sync = 0;
                 self.board_updated()
             }
@@ -636,6 +646,12 @@ impl App {
                 let v = self.settings_message();
                 self.say(v)
             }
+            ToOven::News(n) => {
+                self.news = n;
+                if n == News::NotInstalled && self.screen == Screen::Update && !self.update.1 {
+                    self.go(Screen::Firmware)
+                }
+            }
             ToOven::BoardUpdate(p) => {
                 if !self.heating() && self.screen != Screen::Fault {
                     self.update = (p.min(100), false);
@@ -663,6 +679,10 @@ impl App {
                 }
             }
         }
+    }
+
+    pub(crate) fn can_look(&self) -> bool {
+        self.board && self.net.state == NetState::Online && self.news != News::Checking
     }
 
     fn busy(&self) -> Option<Refusal> {
@@ -854,6 +874,7 @@ mod tests {
                 value: n as i16,
             },
             10 => ToOven::BoardUpdate(n as u8),
+            11 => ToOven::News([News::Checking, News::Current, News::NoAnswer, News::NotInstalled, News::New([9, 10, n as u8])][n as usize % 5]),
             _ => ToOven::UpdateBegin(link::image::Header {
                 version: [1, 0, 0],
                 board: 1,
@@ -896,7 +917,7 @@ mod tests {
             assert!(a.setpoint().is_none_or(|t| t <= 300));
             seen |= 1 << a.screen as u32;
         }
-        assert_eq!(seen, (1 << 17) - 1);
+        assert_eq!(seen, (1 << 18) - 1);
     }
 
     fn online() -> App {

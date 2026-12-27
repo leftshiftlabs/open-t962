@@ -15,7 +15,7 @@ use esp_println::println;
 use esp_radio::wifi::Interface;
 use t962_portal::names;
 
-use crate::{Board, now, radio, web};
+use crate::{Board, now, radio, update, web};
 
 pub const NAME: &str = "t962";
 pub const SETUP_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
@@ -55,6 +55,7 @@ pub fn start(spawner: Spawner, board: &'static Board, wifi: WIFI<'static>) {
     spawner.spawn(every_name(setup).expect("task"));
     spawner.spawn(our_name(home).expect("task"));
     spawner.spawn(clock(board, home).expect("task"));
+    spawner.spawn(update::run(board, home).expect("task"));
 }
 
 #[embassy_executor::task(pool_size = 2)]

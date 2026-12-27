@@ -1,4 +1,4 @@
-use crate::{Paste, Profile, VERSION, starter_pastes, starter_profiles};
+use crate::{Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles};
 use alloc::{format, string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 use t962_link::image::Header;
@@ -69,7 +69,7 @@ pub struct Run {
 pub struct Hub {
     pub link: Link<ToOven, FromOven, 8>,
     rand: fn() -> u32,
-    now: u32,
+    pub(crate) now: u32,
     /// Unix time at `now` = 0.
     pub clock: Option<u64>,
     pub status: Status,
@@ -91,12 +91,13 @@ pub struct Hub {
     pub net: Net,
     pub found: Vec<Found>,
     found_sent: Option<usize>,
-    changes: Vec<Change>,
+    pub(crate) changes: Vec<Change>,
     commands: Vec<NetCommand>,
     pub oven_update: Option<(Header, u32)>,
     /// Outcome of the last oven update.
     pub updated: Option<bool>,
     update_begun: u32,
+    pub updates: Updates,
     was_alive: bool,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
@@ -132,6 +133,7 @@ impl Hub {
             oven_update: None,
             updated: None,
             update_begun: 0,
+            updates: Updates::default(),
             was_alive: false,
             heated: 0,
         }
@@ -166,6 +168,8 @@ impl Hub {
                 self.password = String::from_utf8(value.to_vec()).ok().filter(|p| !p.is_empty());
                 self.password_set = true;
             }
+            _ if key == "updates" => self.updates.automatic = value != b"off",
+            _ if key == "trial" => self.updates.trial = serde_json::from_slice(value).ok(),
             _ if key == "wifi" => self.wifi = serde_json::from_slice(value).unwrap_or_default(),
             _ => {}
         }
@@ -175,6 +179,7 @@ impl Hub {
         if !self.password_set {
             self.set_password(Some(self.random_text(12)));
         }
+        self.check_trial();
         self.connect();
         self.hello();
     }
@@ -302,6 +307,7 @@ impl Hub {
     /// Call often, and with `now` in milliseconds since start.
     pub fn poll(&mut self, now: u32, staging: &mut dyn Staging, out: &mut impl FnMut(&[u8])) {
         self.now = now;
+        self.poll_updates(staging);
         while let Some(i) = self.found_sent {
             if self.link.room() < 3 {
                 break;
@@ -365,6 +371,7 @@ impl Hub {
                 self.oven_version = Some(version);
                 let _ = self.link.send(ToOven::Net(self.net.clone()));
                 self.tell_password();
+                self.tell_news();
             }
             FromOven::Bootloader => {
                 self.oven_version = None;
@@ -438,6 +445,12 @@ impl Hub {
                     ssid: "T962".into(),
                     password,
                 })
+            }
+            FromOven::CheckUpdate => self.check_updates(),
+            FromOven::InstallUpdate => {
+                if let Err((_, why)) = self.install_update() {
+                    self.not_installed(why)
+                }
             }
             FromOven::PhoneSetup(false) => self.connect(),
             FromOven::Password(k) => {
@@ -577,6 +590,11 @@ impl Hub {
             let old = self.runs.remove(0);
             self.keep::<Run>("run", old.id, None);
         }
+    }
+
+    /// Whether Wi-Fi is as it was asked to be. A new firmware has to manage this.
+    pub fn settled(&self) -> bool {
+        !self.wifi.on || self.wifi.ssid.is_empty() || matches!(self.net.state, NetState::Online | NetState::PhoneSetup)
     }
 
     pub fn online(&self) -> bool {

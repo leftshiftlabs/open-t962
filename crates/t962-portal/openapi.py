@@ -58,8 +58,11 @@ schemas = {
     "Settings": obj(fanMinimum=about(N, "0 to 254"), finishBeep=about(N, "Seconds"), leftGain=N, leftOffset=about(N, "°C"), rightGain=N, rightOffset=about(N, "°C")),
     "Wifi": obj(state={"type": "string", "enum": ["off", "unset", "joining", "online", "wrongPassword", "notFound", "phoneSetup"]}, ssid=S, address=maybe(S), bars=I,
         networks=arr(obj(ssid=S, bars=I, locked=B))),
-    "Updates": obj(board=about(S, "Version on the Wi-Fi board"), oven=about(maybe(S), "Version on the oven"), installing=maybe(obj(version=S, percent=I)),
-        last=maybe({"type": "string", "enum": ["installed", "failed"]})),
+    "Updates": obj(board=about(S, "Version on the Wi-Fi board"), oven=about(maybe(S), "Version on the oven"), 
+        latest=about(maybe(obj(version=S, newer=about(B, "Whether either chip has something older"), page=about(S, "Its page on GitHub"))), "The newest release, once one has been found"),
+        checking=B, checked=about(maybe(I), "Unix time of the last answer from GitHub"), automatic=about(B, "Whether to look once a day. Nothing is installed without being asked for."),
+        installing=maybe(obj(step=about({"type": "string", "enum": ["download", "board", "oven"]}, "Downloading, starting the Wi-Fi board's new firmware, or sending the oven its own"), version=maybe(S), percent=maybe(I))),
+        last=maybe({"type": "string", "enum": ["installed", "failed"]}), problem=about(maybe(S), "What went wrong last time")),
 }
 gone = obj(deleted=I)
 started = obj(starting=S)
@@ -92,11 +95,16 @@ paths = {
     "/logout": {"post": op("Password", "Sign out", obj(signedIn=B))},
     "/updates": {"get": op("Updates", "Read versions", ref("Updates")),
         "post": op("Updates", "Install firmware", obj(installing=S), 409, 422, code="202", send={"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
-            text="Takes the file for either chip and works out which it is for. The file is checked before anything is changed.")},
+            text="Takes the file for either chip and works out which it is for. The file is checked before anything is changed."),
+        "patch": op("Updates", "Look for releases daily, or don't", ref("Updates"), 400, 422, send=body(obj("automatic", automatic=B)))},
+    "/updates/check": {"post": op("Updates", "Look for a new release", obj(checking=B), 503, code="202", text="Asks GitHub. Read `/updates` a few seconds later.")},
+    "/updates/install": {"post": op("Updates", "Install the latest release", obj(installing=S), 409, code="202",
+        text="Downloads the release, checks its signature, and updates the Wi-Fi board and then the oven. The board restarts on the way, and goes back to its old firmware if the new one doesn't work. Follow it in `/updates`.")},
 }
+version = (pathlib.Path(__file__).with_name("Cargo.toml")).read_text().split('version = "')[1].split('"')[0]
 doc = {
     "openapi": "3.1.0",
-    "info": {"title": "open t962", "version": "0.1.0", "license": {"name": "GPL-3.0-only", "identifier": "GPL-3.0-only"},
+    "info": {"title": "open t962", "version": version, "license": {"name": "GPL-3.0-or-later", "identifier": "GPL-3.0-or-later"},
         "description": "Everything the oven's web page can do.\n\nWith password mode on, send the password from the oven's Wi-Fi page as `X-Api-Key`:\n\n```\ncurl -H 'X-Api-Key: ABCD-2345-EFGH' http://t962.local/api/v1/status\n```"},
     "servers": [{"url": "/api/v1"}],
     "tags": [{"name": n} for n in "Oven Profiles Pastes Runs Wi-Fi Password Updates".split()],
@@ -147,7 +155,9 @@ tools = [
     tool("get_wifi", "Read Wi-Fi", "The network, signal and address, and the networks found by the last `find_networks`."),
     tool("find_networks", "Look for networks", "Starts a search. Read `get_wifi` about 5 seconds later.", "sets"),
     tool("join_network", "Join a network", "Moves the oven to another Wi-Fi network. This connection ends, and the oven gets a new address.", "risky", "ssid", ssid=S, password=about(S, "Empty for an open network")),
-    tool("get_versions", "Read firmware versions", "Versions on both chips and the state of an update. To install firmware, send the file to POST /api/v1/updates."),
+    tool("get_versions", "Read firmware versions", "Versions on both chips, the latest release that was found, and the state of an update."),
+    tool("look_for_update", "Look for a new release", "Asks GitHub for the latest release. Read `get_versions` about 10 seconds later.", "sets"),
+    tool("install_update", "Install the latest release", "Updates the firmware on both chips, which takes about two minutes. The oven can't be used and this connection drops for a while. Ask first. Refused during a run. Follow it with `get_versions`.", "risky"),
 ]
 line = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
 pathlib.Path(__file__).with_name("tools.json").write_text(line)

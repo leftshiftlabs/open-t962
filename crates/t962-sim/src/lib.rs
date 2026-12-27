@@ -77,7 +77,7 @@ pub fn visit(name: &str) -> World {
         "Settings" => go(&mut w, &[F3, F2], 0),
         "About" => {
             go(&mut w, &[F3], 0);
-            go(&mut w, &[F2; 7], 0);
+            go(&mut w, &[F2; 8], 0);
             go(&mut w, &[F4], 0)
         }
         "Preheat" => go(&mut w, &[S], 95_000),
@@ -140,6 +140,20 @@ pub fn visit(name: &str) -> World {
             go(&mut w, &[F2], 0)
         }
         "Updating" => w.show_update(43),
+        "Firmware" | "New firmware" | "Firmware not installed" => {
+            if name != "Firmware" {
+                w.released = Some([0, 9, 0])
+            }
+            go(&mut w, &[F3], 0);
+            go(&mut w, &[F2; 7], 0);
+            go(&mut w, &[F4, F1], 0);
+            settle(&mut w, 2000);
+            if name == "Firmware not installed" {
+                w.released = None;
+                go(&mut w, &[F4], 0);
+                settle(&mut w, 5000)
+            }
+        }
         _ => panic!("no screen called {name}"),
     }
     settle(&mut w, if name == "Rotate" || name == "Updating" { 400 } else { 600 });
@@ -147,7 +161,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 30] = [
+pub const VIEWS: [&str; 33] = [
     "Boot",
     "Home",
     "Curves",
@@ -178,6 +192,9 @@ pub const VIEWS: [&str; 30] = [
     "Password on",
     "Rotate",
     "Updating",
+    "Firmware",
+    "New firmware",
+    "Firmware not installed",
 ];
 
 /// A curve someone made on the panel, so the list has more than built-ins.

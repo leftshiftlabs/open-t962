@@ -165,7 +165,7 @@ impl Upload<'_, '_> {
 }
 
 /// Clears the flag however the upload ends.
-struct Busy<'a>(&'a Board);
+pub struct Busy<'a>(pub &'a Board);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
@@ -193,6 +193,11 @@ async fn install(
     if board.hub.borrow().oven_update.is_some() {
         return Err((409, "An update is being installed."));
     }
+    // Takes the oven's panel off its update screen.
+    let failed = |e: Refused| {
+        board.hub.borrow_mut().not_installed(e.1.into());
+        e
+    };
     let total = file.left;
     let mut sector = vec![0; SECTOR];
     let mut n = file.fill(&mut sector).await?;
@@ -212,20 +217,27 @@ async fn install(
             .disk
             .borrow_mut()
             .put(for_board, at as u32, &sector[..n])
-            .map_err(|e| (500, e))?;
+            .map_err(|e| if for_board { failed((500, e)) } else { (500, e) })?;
         at += n;
         let percent = (at * 100 / total.max(1)) as u8;
         if for_board && percent >= shown + 3 {
             shown = percent;
             board.hub.borrow_mut().board_update(percent);
         }
-        n = file.fill(&mut sector).await?;
+        n = match file.fill(&mut sector).await {
+            Ok(n) => n,
+            Err(e) if for_board => return Err(failed(e)),
+            Err(e) => return Err(e),
+        };
     }
     if for_board {
-        board.disk.borrow_mut().accept_board().map_err(|e| match e {
+        board.disk.borrow_mut().check_board().map_err(|e| failed(match e {
             "damaged" => DAMAGED,
             e => (500, e),
-        })?;
+        }))?;
+        board.hub.borrow_mut().start_trial(false);
+        crate::save(board);
+        board.disk.borrow_mut().start_other().map_err(|e| (500, e))?;
         return Ok("board");
     }
     let h = board.disk.borrow_mut().check_oven().map_err(|_| DAMAGED)?;

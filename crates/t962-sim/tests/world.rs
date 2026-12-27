@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use t962_link::image::Header;
+use t962_link::{News, image::Header};
 use t962_portal::{Body, Hub, OPENAPI, Request, Response};
 use t962_sim::{World, request};
 use t962_ui::{Key, Screen};
@@ -102,7 +102,7 @@ fn password_mode_guards_everything_but_stop() {
             routes += 1;
         }
     }
-    assert_eq!(routes, 32);
+    assert_eq!(routes, 35);
 
     let ask = |w: &mut World, key: &str, cookie: &str| {
         w.serve(&Request { api_key: key, cookie, ..request("GET", "/api/v1/status", b"") }).status
@@ -269,4 +269,77 @@ fn both_lists_follow_each_other() {
     assert_eq!(call(&mut w, "DELETE", &format!("/profiles/{id}"), Value::Null).0, 200);
     run(&mut w, 500);
     assert_eq!((w.app.name(5), w.app.name(6)), ("Leaded 63/37", "New curve"));
+}
+
+fn until(w: &mut World, secs: u32, what: &str, done: impl Fn(&mut World) -> bool) {
+    for _ in 0..secs * 10 {
+        if done(w) {
+            return;
+        }
+        run(w, 100)
+    }
+    panic!("never happened: {what}. {}", get(w, "/updates"))
+}
+
+/// The simulated board always runs this version, so its half of an update
+/// can only be seen by its slot.
+#[test]
+fn a_release_is_found_and_put_on_both_chips_from_the_panel() {
+    let mut w = world();
+    let current = w.released.unwrap();
+    w.released = Some([9, 0, 0]);
+    for k in [Key::F3, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F4] {
+        w.key(k)
+    }
+    assert_eq!(w.app.screen, Screen::Firmware);
+    assert_eq!((w.app.version, w.app.board_version), (current, current));
+    w.key(Key::F1);
+    until(&mut w, 5, "found", |w| w.app.news == News::New([9, 0, 0]));
+    w.key(Key::F4);
+    until(&mut w, 5, "panel shows it", |w| w.app.screen == Screen::Update);
+    assert_eq!(get(&mut w, "/updates")["installing"]["step"], "download");
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 1})).0, 409);
+    until(&mut w, 20, "restarted", |w| w.hub.updates.running == 1);
+    assert_eq!(w.app.version, current, "the oven waits for the board");
+    until(&mut w, 60, "oven updated", |w| w.app.version == [9, 0, 0]);
+    until(&mut w, 5, "done", |w| get(w, "/updates")["installing"].is_null());
+    assert_eq!(get(&mut w, "/updates")["last"], "installed");
+}
+
+#[test]
+fn a_bad_release_leaves_both_chips_as_they_were() {
+    let mut w = world();
+    let current = w.released.unwrap();
+    assert_eq!(call(&mut w, "POST", "/updates/install", Value::Null).0, 409, "nothing found yet");
+    w.released = Some([9, 0, 0]);
+    assert_eq!(call(&mut w, "POST", "/updates/check", Value::Null).0, 202);
+    until(&mut w, 5, "found", |w| get(w, "/updates")["latest"]["newer"] == true);
+
+    w.released = None;
+    assert_eq!(call(&mut w, "POST", "/updates/install", Value::Null).0, 202);
+    until(&mut w, 10, "gave up", |w| w.app.news == News::NotInstalled);
+    assert_eq!(w.app.screen, Screen::Firmware);
+    run(&mut w, 300);
+    assert_eq!(w.hub.updates.running, 0);
+
+    w.released = Some([9, 0, 0]);
+    w.dud = true;
+    assert_eq!(call(&mut w, "POST", "/updates/install", Value::Null).0, 202);
+    until(&mut w, 30, "went back", |w| w.serve(&request("GET", "/api/v1/updates", b"")).status == 200 && get(w, "/updates")["last"] == "failed");
+    run(&mut w, 20_000);
+    assert_eq!((w.hub.updates.running, w.app.version), (0, current));
+    let u = get(&mut w, "/updates");
+    assert!(u["problem"].as_str().unwrap().contains("went back"), "{u}");
+}
+
+#[test]
+fn looking_for_releases_by_itself_can_be_turned_off() {
+    let mut w = world();
+    w.released = Some([9, 0, 0]);
+    assert_eq!(call(&mut w, "PATCH", "/updates", json!({"automatic": false})).0, 200);
+    run(&mut w, 70_000);
+    assert_eq!(get(&mut w, "/updates")["latest"], Value::Null);
+    assert_eq!(call(&mut w, "PATCH", "/updates", json!({"automatic": true})).0, 200);
+    until(&mut w, 5, "found", |w| w.app.news == News::New([9, 0, 0]));
+    assert_eq!(w.hub.updates.running, 0, "nothing is installed without asking");
 }

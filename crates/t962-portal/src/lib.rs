@@ -10,13 +10,17 @@ mod hub;
 mod mcp;
 pub mod names;
 mod profile;
+pub mod release;
+pub mod slots;
 mod update;
+mod updates;
 
 pub use api::{Asset, Body, Request, Response};
 pub use head::Head;
 pub use hub::{Change, Hub, NetCommand, Staging};
 pub use profile::*;
+pub use updates::{Fetch, Updates};
 pub use update::{Package, SNIFF, sniff};
 
-pub const VERSION: t962_link::Version = [0, 1, 0];
+pub const VERSION: t962_link::Version = t962_link::version(env!("CARGO_PKG_VERSION"));
 pub const OPENAPI: &str = include_str!("../openapi.json");

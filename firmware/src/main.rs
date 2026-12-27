@@ -14,6 +14,7 @@ mod console;
 mod disk;
 mod net;
 mod radio;
+mod update;
 mod web;
 
 use alloc::vec::Vec;
@@ -52,8 +53,21 @@ pub struct Board {
     pub bridge: Channel<NoopRawMutex, bridge::Order, 4>,
 }
 
+/// New firmware has to run this long and be on Wi-Fi before it is kept. Until
+/// then any restart, whatever the reason, makes the bootloader go back.
+const PROVEN: Instant = Instant::from_secs(30);
+const GIVE_UP: Instant = Instant::from_secs(180);
+
 pub fn now() -> u32 {
     Instant::now().as_millis() as u32
+}
+
+/// Writes what changed to flash.
+pub fn save(board: &Board) {
+    let changes = board.hub.borrow_mut().changes();
+    for c in changes {
+        board.disk.borrow_mut().save(c)
+    }
 }
 
 /// Restarts once the oven is idle, so a run keeps its record.
@@ -81,18 +95,19 @@ async fn main(spawner: Spawner) {
     esp_alloc::heap_allocator!(size: 160 * 1024);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
     println!("open-t962 {}", env!("CARGO_PKG_VERSION"));
+    let mut dog = TimerGroup::new(p.TIMG1).wdt;
+    dog.set_timeout(MwdtStage::Stage0, esp_hal::time::Duration::from_secs(15));
+    dog.enable();
 
     let flash = Flash::new(p.FLASH, Default::default()).expect("flash");
     let mut disk = Disk::new(flash).expect("disk");
-    if disk.check_boot() {
-        println!("The new firmware didn't start properly, going back to the old one");
-        esp_hal::system::software_reset();
-    }
+    let mut on_trial = disk.on_trial();
 
     // Until the radio is on, only this makes the random numbers random.
     let entropy = TrngSource::new(p.RNG, p.ADC1);
     let mut hub = Hub::new(|| Rng::new().random());
     disk.load(|k, v| hub.load(k, v));
+    hub.updates.running = disk.running;
     hub.start();
     drop(entropy);
 
@@ -111,36 +126,33 @@ async fn main(spawner: Spawner) {
         .into_async();
     spawner.spawn(console::run(board, usb).expect("task"));
 
-    let mut dog = TimerGroup::new(p.TIMG1).wdt;
-    dog.set_timeout(MwdtStage::Stage0, esp_hal::time::Duration::from_secs(15));
-    dog.enable();
-
     let mut oven = Uart::new(p.UART1, Config::default().with_baudrate(t962_link::BAUD))
         .expect("serial")
         .with_rx(p.GPIO1)
         .with_tx(p.GPIO2)
         .into_async();
     let mut pins = bridge::Pins::new(p.GPIO41, p.GPIO42);
-    let mut confirmed = false;
     loop {
         dog.feed();
         if let Ok(order) = board.bridge.try_receive() {
             bridge::run(board, &mut oven, &mut pins, &mut dog, order).await
         }
         oven_line(board, &mut oven).await;
-        let (changes, commands) = {
-            let mut hub = board.hub.borrow_mut();
-            (hub.changes(), hub.commands())
-        };
-        for c in changes {
-            board.disk.borrow_mut().save(c)
-        }
+        save(board);
+        let commands = board.hub.borrow_mut().commands();
         for c in commands {
             let _ = board.radio.try_send(c);
         }
-        if !confirmed && Instant::now() > Instant::from_secs(30) {
-            confirmed = true;
-            board.disk.borrow_mut().confirm()
+        if on_trial && Instant::now() > PROVEN {
+            if board.hub.borrow().settled() {
+                on_trial = false;
+                board.disk.borrow_mut().confirm();
+                board.hub.borrow_mut().trusted();
+                println!("The new firmware works, keeping it")
+            } else if Instant::now() > GIVE_UP && !board.hub.borrow().heating() {
+                println!("The new firmware can't get on Wi-Fi, going back to the old one");
+                esp_hal::system::software_reset()
+            }
         }
     }
 }

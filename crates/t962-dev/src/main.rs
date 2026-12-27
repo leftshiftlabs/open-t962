@@ -44,6 +44,8 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
             _ if *r.method() != Method::Post => {}
             "key" => w.key([Key::F1, Key::F2, Key::F3, Key::F4, Key::S][n as usize % 5]),
             "speed" => *speed = n.clamp(1, 300),
+            // A new version comes out: 0.n.0, or none and no internet with 0.
+            "release" => w.released = (n > 0).then_some([0, n as u8, 0]),
             "fault" => w.app.raise(Fault::LeftSensor),
             _ => {}
         }

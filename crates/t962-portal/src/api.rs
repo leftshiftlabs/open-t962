@@ -1,5 +1,5 @@
 use crate::hub::Hub;
-use crate::{Paste, Profile, VERSION, plan, report};
+use crate::{Paste, Profile, plan, report};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 use serde_json::{Value, json};
@@ -208,7 +208,7 @@ impl Hub {
     /// Whether the oven can start something new, or be updated.
     pub fn ready(&self) -> Result<(), (u16, String)> {
         self.oven()?;
-        if self.oven_update.is_some() || self.status.activity == Activity::Updating {
+        if self.oven_update.is_some() || self.busy_updating() || self.status.activity == Activity::Updating {
             no(409, "An update is being installed.")
         } else if self.heating() || self.starting() {
             no(409, "The oven is already running.")
@@ -542,17 +542,25 @@ impl Hub {
                     .push(("Set-Cookie", "t962=; Path=/; Max-Age=0".into()));
                 Ok(out)
             }
-            ("GET", "updates", None, _) => {
-                let u = self.oven_update.as_ref();
-                ok(json!({
-                    "board": version(VERSION),
-                    "oven": self.oven_version.map(version),
-                    "installing": u.map(|(h, at)| json!({
-                        "version": version(h.version),
-                        "percent": if *at == u32::MAX { 0 } else { *at as u64 * 100 / h.len as u64 },
-                    })),
-                    "last": self.updated.map(|ok| if ok { "installed" } else { "failed" }),
-                }))
+            ("GET", "updates", None, _) => ok(self.updates_json()),
+            ("PATCH", "updates", None, _) => {
+                let v: Value = parse(r)?;
+                let Some(on) = v["automatic"].as_bool() else {
+                    return no(422, "Say whether to look for new versions, true or false.");
+                };
+                self.set_automatic(on);
+                ok(self.updates_json())
+            }
+            ("POST", "updates", Some("check"), None) => {
+                if !self.online() {
+                    return no(503, "The oven isn't on a network with internet.");
+                }
+                self.check_updates();
+                with(202, json!({ "checking": true }))
+            }
+            ("POST", "updates", Some("install"), None) => {
+                self.install_update()?;
+                with(202, json!({ "installing": "release" }))
             }
             (_, "updates", None, _) => no(405, "Send the firmware file with POST."),
             _ => missing(),

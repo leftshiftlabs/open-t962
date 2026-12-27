@@ -2,9 +2,10 @@
 name = "t962-portal"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "GPL-3.0-or-later"
 
 [dependencies]
+ed25519-dalek = { version = "2.2", default-features = false }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 t962-link = { path = "../t962-link" }

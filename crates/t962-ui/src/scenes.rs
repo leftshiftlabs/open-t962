@@ -2,7 +2,7 @@ use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen};
 use crate::gfx::{Align::*, *};
 use crate::profile::{BUILTIN, Curve};
 use core::fmt::{self, Display, Formatter};
-use t962_link::Fault;
+use t962_link::{Fault, News, Version};
 
 pub(crate) type Ridge = [i16; 128];
 
@@ -10,6 +10,14 @@ struct Clock(i32);
 impl Display for Clock {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(f, "{}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+pub(crate) struct Dots(pub Version);
+impl Display for Dots {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let [a, b, c] = self.0;
+        write!(f, "{a}.{b}.{c}")
     }
 }
 
@@ -194,6 +202,7 @@ impl App {
             Screen::Scan => self.scan(fb),
             Screen::Password => self.password(fb),
             Screen::Update => self.updating(fb),
+            Screen::Firmware => self.firmware(fb),
         }
     }
 
@@ -231,6 +240,9 @@ impl App {
         keys(fb, ["Bake", "Curve", "Set", ""], "Start");
         if self.board {
             self.signal(fb, 87, 61)
+        }
+        if matches!(self.news, News::New(_)) {
+            fb.disc(71, 55, 1, true)
         }
     }
 
@@ -404,6 +416,14 @@ impl App {
             }
             let i = i - 1;
             let Some(s) = SETTINGS.get(i) else {
+                if i == SETTINGS.len() {
+                    fb.text(&BOLD, "Firmware", 5, y + 10, Left, true);
+                    match self.news {
+                        News::New(v) => fb.text(&SMALL, format_args!("{} is out", Dots(v)), 118, y + 10, Right, true),
+                        _ => fb.text(&BOLD, ">", 118, y + 10, Right, true),
+                    };
+                    continue;
+                }
                 fb.text(&BOLD, "About this oven", 5, y + 10, Left, true);
                 fb.text(&BOLD, ">", 118, y + 10, Right, true);
                 continue;
@@ -459,7 +479,7 @@ impl App {
             12,
             true,
         );
-        let opens = self.row == 0 || self.row == SETUP_ROWS - 1;
+        let opens = self.row == 0 || self.row > SETTINGS.len();
         keys(
             fb,
             [
@@ -470,6 +490,58 @@ impl App {
             ],
             "Done",
         );
+    }
+
+    fn firmware(&self, fb: &mut Fb) {
+        const X: i32 = 105;
+        let new = matches!(self.news, News::New(_));
+        stars(fb, self.now, 40, 26);
+        hills(fb, 52, 12, 9);
+        // A new version hangs from a parachute until someone lets it land.
+        let (sway, y) = match self.news {
+            News::Current => (0, 40),
+            _ => (sin((self.now / 26) as i32) * 5 / 127, 25 + sin((self.now / 17) as i32) * 2 / 127),
+        };
+        let (x, top) = (X + sway, y - 15);
+        if self.news != News::Current {
+            for i in -13..=13i32 {
+                let h = (13 * 13 - i * i).isqrt() * 10 / 13;
+                for v in 0..=h {
+                    fb.set(x + i, top - v, v == h || v == 0 && i % 9 != 0 || i.abs() % 9 == 4);
+                }
+            }
+            for i in [-13, -4, 4, 13] {
+                fb.line(x + i, top, X + sway / 2 + i.signum() * 3, y, true)
+            }
+        }
+        let bx = X + sway / 2;
+        fb.rect(bx - 6, y, 13, 11, false);
+        fb.rect(bx - 5, y + 1, 11, 9, true);
+        fb.line(bx, y + 1, bx, y + 9, false);
+        fb.line(bx - 5, y + 4, bx + 5, y + 4, false);
+        fb.rect(0, 3, 84, 46, false);
+        match self.news {
+            News::New(v) => fb.label(&BOLD, format_args!("{} is out", Dots(v)), 2, 13, Left),
+            News::Checking => fb.label(&BOLD, "Looking", 2, 13, Left),
+            News::Current => fb.label(&BOLD, "Up to date", 2, 13, Left),
+            News::NoAnswer => fb.label(&BOLD, "No answer", 2, 13, Left),
+            News::NotInstalled => fb.label(&BOLD, "Didn't install", 2, 13, Left),
+            News::Unknown => fb.label(&BOLD, "Firmware", 2, 13, Left),
+        };
+        fb.label(&SMALL, format_args!("Oven {}", Dots(self.version)), 2, 26, Left);
+        if self.board {
+            fb.label(&SMALL, format_args!("Wi-Fi board {}", Dots(self.board_version)), 2, 36, Left);
+        } else {
+            fb.label(&SMALL, "Wi-Fi board missing", 2, 36, Left);
+        }
+        if self.news == News::NotInstalled {
+            fb.label(&SMALL, "The web page says why.", 2, 47, Left);
+        }
+        let look = if self.can_look() { "Look" } else { "" };
+        keys(fb, [look, "", "", ""], "Back");
+        if new {
+            fb.text(&SMALL, "Install", 82, 62, Center, true);
+        }
     }
 
     fn about(&self, fb: &mut Fb) {
@@ -531,8 +603,7 @@ impl App {
         }
         pins(fb, true);
         fb.label(&BOLD, "open t962", 126, 12, Right);
-        let [a, b, c] = self.version;
-        fb.label(&SMALL, format_args!("version {a}.{b}.{c}"), 126, 24, Right);
+        fb.label(&SMALL, format_args!("version {}", Dots(self.version)), 126, 24, Right);
         fb.label(&SMALL, "LPC2134", 126, 35, Right);
         fb.label(&SMALL, "55 MHz, 16 KB", 126, 46, Right);
         button(fb, "Back");

@@ -9,11 +9,7 @@ use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{
     ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
 };
-use esp_bootloader_esp_idf::{
-    ota::OtaImageState,
-    ota_updater::OtaUpdater,
-    partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table},
-};
+use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
 use esp_hal::{Blocking, flash::Flash};
 use sequential_storage::cache::{Cache, Uncached};
 use sequential_storage::map::{MapConfig, MapStorage};
@@ -21,16 +17,24 @@ use t962_link::{
     crc32,
     image::{HEADER, Header},
 };
-use t962_portal::{Change, Staging};
+use t962_portal::{
+    Change, Staging,
+    slots::{self, Records},
+};
 
 pub const SECTOR: usize = 4096;
 const BLOCK: u32 = 65536;
+const NO_SPARE: &str = "The board can't tell which firmware it is running.";
 
 pub struct Disk {
     flash: Flash<'static, Blocking>,
     store: Range<u32>,
     oven: Range<u32>,
-    spare: Range<u32>,
+    otadata: u32,
+    /// Which of the two firmware slots is running.
+    pub running: u32,
+    /// The other one. `None` if the running one isn't known, so it's never overwritten.
+    spare: Option<Range<u32>>,
     /// Header of the oven firmware in flash, once it has been checked.
     staged: Option<Header>,
 }
@@ -49,12 +53,16 @@ impl Disk {
         };
         let named = |n| find(&|label, _| label == n).ok_or("a partition is missing");
         let (store, oven) = (named("store")?, named("oven")?);
-        let spare = find(&|label, at| label.starts_with("ota_") && Some(at) != running)
-            .ok_or("a partition is missing")?;
+        let first = named("ota_0")?;
+        let on_second = running == Some(named("ota_1")?.start);
+        let spare = running.map(|_| if on_second { first } else { named("ota_1").unwrap_or_default() });
+        let otadata = named("otadata")?.start;
         let mut disk = Disk {
             flash,
             store,
             oven,
+            otadata,
+            running: on_second as u32,
             spare,
             staged: None,
         };
@@ -108,7 +116,7 @@ impl Disk {
         if !board {
             self.staged = None;
         }
-        let area = if board { &self.spare } else { &self.oven };
+        let area = if board { self.spare.as_ref().ok_or(NO_SPARE)? } else { &self.oven };
         let start = area.start + at;
         if start + data.len() as u32 > area.end {
             return Err("the file is too large");
@@ -120,54 +128,50 @@ impl Disk {
         self.write(start, data)
     }
 
-    /// Checks the new board firmware and makes it the one to start.
-    pub fn accept_board(&mut self) -> Result<()> {
+    /// Checks the board firmware waiting in the spare slot.
+    pub fn check_board(&mut self) -> Result<()> {
+        let spare = self.spare.as_ref().ok_or(NO_SPARE)?.start;
         let mut buf = vec![0; PARTITION_TABLE_MAX_LEN];
         let table = read_partition_table(&mut self.flash, &mut buf).map_err(|_| "no partition table")?;
-        let slot = table
-            .iter()
-            .find(|p| p.offset() == self.spare.start)
-            .ok_or("a partition is missing")?;
-        slot.sha256(&mut self.flash).map_err(|_| "damaged")?;
-        self.boot_other(OtaImageState::New)
+        let slot = table.iter().find(|p| p.offset() == spare).ok_or("a partition is missing")?;
+        slot.sha256(&mut self.flash).map(|_| ()).map_err(|_| "damaged")
     }
 
-    fn boot_other(&mut self, state: OtaImageState) -> Result<()> {
-        self.with_ota(|ota| {
-            ota.activate_next_partition().map_err(|_| "couldn't switch slots")?;
-            ota.set_current_ota_state(state).map_err(|_| "couldn't switch slots")
-        })
-    }
-
-    fn with_ota<T>(&mut self, f: impl FnOnce(&mut OtaUpdater) -> Result<T>) -> Result<T> {
-        let mut buf = alloc::boxed::Box::new([0; PARTITION_TABLE_MAX_LEN]);
-        let mut ota = OtaUpdater::new(&mut self.flash, &mut buf).map_err(|_| "no update slots")?;
-        f(&mut ota)
-    }
-
-    /// Goes back to the previous firmware if this one was started before and
-    /// never got as far as `confirm`. Returns whether to restart.
-    pub fn check_boot(&mut self) -> bool {
-        match self.with_ota(|o| o.current_ota_state().map_err(|_| "")) {
-            Ok(OtaImageState::New) => {
-                let _ = self.with_ota(|o| {
-                    o.set_current_ota_state(OtaImageState::PendingVerify).map_err(|_| "")
-                });
-                false
-            }
-            Ok(OtaImageState::PendingVerify) => self.boot_other(OtaImageState::Valid).is_ok(),
-            _ => false,
+    fn records(&mut self) -> Result<Records> {
+        let mut r = Records::default();
+        for (i, r) in r.iter_mut().enumerate() {
+            self.read(self.otadata + (i * SECTOR) as u32, r)?
         }
+        Ok(r)
+    }
+
+    fn write_record(&mut self, i: usize, r: &[u8]) -> Result<()> {
+        let at = self.otadata + (i * SECTOR) as u32;
+        self.erase(at, at + SECTOR as u32)?;
+        self.write(at, r)
+    }
+
+    /// Lets the bootloader try the spare slot once.
+    pub fn start_other(&mut self) -> Result<()> {
+        let now = self.records()?;
+        for (i, r) in slots::try_other(&now, self.running) {
+            self.write_record(i, &r)?
+        }
+        Ok(())
+    }
+
+    /// Whether this firmware goes back to the old one unless it is confirmed.
+    pub fn on_trial(&mut self) -> bool {
+        self.records().is_ok_and(|r| slots::on_trial(&r, self.running).is_some())
     }
 
     /// This firmware works.
     pub fn confirm(&mut self) {
-        let _ = self.with_ota(|o| {
-            if o.current_ota_state() == Ok(OtaImageState::PendingVerify) {
-                let _ = o.set_current_ota_state(OtaImageState::Valid);
-            }
-            Ok(())
-        });
+        if let Ok(now) = self.records()
+            && let Some((i, r)) = slots::on_trial(&now, self.running)
+        {
+            let _ = self.write_record(i, &r);
+        }
     }
 
     /// Checks the oven firmware in flash.

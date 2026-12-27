@@ -108,6 +108,23 @@ pub enum FromOven {
     Password(PasswordKey),
     /// The bootloader is running and waits for a program.
     Bootloader,
+    /// Look for a new release.
+    CheckUpdate,
+    /// Install the release that was found, on both chips.
+    InstallUpdate,
+}
+
+/// What the Wi-Fi board knows about new releases.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum News {
+    #[default]
+    Unknown,
+    Checking,
+    /// Both chips have the latest.
+    Current,
+    New(Version),
+    NoAnswer,
+    NotInstalled,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -168,6 +185,7 @@ pub enum ToOven {
     BoardUpdate(u8),
     UpdateBegin(crate::image::Header),
     UpdateChunk { at: u32, data: Vec<u8, CHUNK> },
+    News(News),
 }
 
 /// [`FromOven`] as the bootloader sends it. It has 8 KB to fit in, so it leaves
