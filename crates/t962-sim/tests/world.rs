@@ -244,6 +244,7 @@ fn updates_wait_for_a_run_to_end() {
     assert_eq!(w.app.screen, Screen::Update);
     run(&mut w, 12_000);
     assert!(w.hub.online() && w.hub.oven_alive(), "Wi-Fi comes back by itself");
+    assert_eq!(w.app.screen, Screen::Home);
     assert_eq!(w.hub.runs.len(), 1);
 }
 

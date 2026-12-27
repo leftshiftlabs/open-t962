@@ -88,6 +88,8 @@ const DISSOLVE_MS: u32 = 320;
 const BOOT_MS: u32 = 3200;
 pub const SAFE: i32 = 50;
 pub const CONFIRM_MS: u32 = 4000;
+/// A Wi-Fi board update that stops moving for this long has failed.
+const UPDATE_MS: u32 = 15_000;
 
 pub struct App {
     pub version: link::Version,
@@ -131,6 +133,7 @@ pub struct App {
     pub rotate_asked: Option<u32>,
     /// Percent done, and whether it is the oven's own firmware.
     pub update: (u8, bool),
+    update_at: u32,
     update_len: u32,
     out: Deque<FromOven, 4>,
     sync: usize,
@@ -182,6 +185,7 @@ impl App {
             password_at: 0,
             rotate_asked: None,
             update: (0, false),
+            update_at: 0,
             update_len: 0,
             out: Deque::new(),
             sync: SYNCED,
@@ -471,6 +475,7 @@ impl App {
         }
         match self.screen {
             Screen::Boot if self.now - self.entered > BOOT_MS => self.go(Screen::Home),
+            Screen::Update if self.now - self.update_at > UPDATE_MS => self.board_updated(),
             Screen::Run => {
                 self.run_ms += oven_ms;
                 let secs = self.run_curve().secs();
@@ -516,9 +521,15 @@ impl App {
                 Screen::Networks | Screen::Typing | Screen::Scan | Screen::Password
             ) {
                 self.go(Screen::Wifi)
-            } else if self.screen == Screen::Update && !self.update.1 {
-                self.go(Screen::Home)
+            } else {
+                self.board_updated()
             }
+        }
+    }
+
+    fn board_updated(&mut self) {
+        if self.screen == Screen::Update && !self.update.1 {
+            self.go(Screen::Home)
         }
     }
 
@@ -543,7 +554,11 @@ impl App {
 
     pub fn incoming(&mut self, m: ToOven) {
         match m {
-            ToOven::Hello { .. } => self.sync = 0,
+            // The board says this when it starts, often too soon to be missed.
+            ToOven::Hello { .. } => {
+                self.sync = 0;
+                self.board_updated()
+            }
             ToOven::Net(n) => {
                 if n.state != self.net.state {
                     self.net_at = self.now;
@@ -624,6 +639,7 @@ impl App {
             ToOven::BoardUpdate(p) => {
                 if !self.heating() && self.screen != Screen::Fault {
                     self.update = (p.min(100), false);
+                    self.update_at = self.now;
                     if self.screen != Screen::Update {
                         self.go(Screen::Update)
                     }
@@ -912,6 +928,23 @@ mod tests {
         a.board_alive(false);
         a.advance(100, 100, 300);
         assert_eq!((a.screen, a.setpoint()), (Screen::Run, Some(50)));
+    }
+
+    #[test]
+    fn the_update_screen_leaves_when_the_wifi_board_restarts_or_gives_up() {
+        let mut a = online();
+        a.incoming(ToOven::BoardUpdate(99));
+        assert_eq!(a.screen, Screen::Update);
+        a.incoming(ToOven::Hello { protocol: 1, version: [0, 1, 0] });
+        assert_eq!(a.screen, Screen::Home);
+
+        for p in [10, 20] {
+            a.incoming(ToOven::BoardUpdate(p));
+            a.advance(14_000, 14_000, 240);
+            assert_eq!(a.screen, Screen::Update);
+        }
+        a.advance(2000, 2000, 240);
+        assert_eq!(a.screen, Screen::Home);
     }
 
     #[test]
