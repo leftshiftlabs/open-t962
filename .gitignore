@@ -1,0 +1,12 @@
+target/
+web/dist/
+__pycache__/
+.DS_Store
+
+# Factory firmware dumps are not ours to share.
+backup/
+*.bin
+*.t962
+
+# Other people's projects, kept for reading.
+reference/
