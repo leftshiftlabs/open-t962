@@ -8,7 +8,7 @@ mod saved;
 mod tick;
 
 use saved::Saved;
-use t962_heat::{Heat, Plan, STEP_MS};
+use t962_heat::{Heat, STEP_MS};
 use t962_link::{FromOven, Link, ToOven, image::Header};
 use t962_oven::*;
 use t962_ui::{App, Fb, Key, Screen};
@@ -25,20 +25,6 @@ const ROOM: i32 = 200;
 fn degrees(raw: [u32; 2], settings: &[i32; 6]) -> [i32; 2] {
     let side = |raw: u32, s: &[i32]| ROOM + raw as i32 * s[0] / 100 + (s[1] - 100) * 5 / 2;
     [side(raw[0], &settings[2..4]), side(raw[1], &settings[4..6])]
-}
-
-fn plan(app: &App) -> Option<Plan> {
-    match app.screen {
-        Screen::Run => {
-            let (c, s) = (app.run_curve(), app.run_ms as i32 / 1000);
-            Some(Plan { aim: c.at(s) * 10, next: c.at(s + 10) * 10, peak: c.peak() * 10 })
-        }
-        Screen::Baking => {
-            let t = app.bake_temp * 10;
-            Some(Plan { aim: t, next: t, peak: t })
-        }
-        _ => None,
-    }
 }
 
 /// Holding a key repeats it, on screens where it changes a number or moves along.
@@ -110,7 +96,7 @@ extern "C" fn main() -> ! {
             if let Some(raw) = tick::sensors() {
                 sides = degrees(raw, &app.settings);
             }
-            drive = heat.step(sides, plan(app), (app.settings[0] * 100 / 255) as u8).unwrap_or_else(|f| {
+            drive = heat.step(sides, app.plan(), app.fan_min()).unwrap_or_else(|f| {
                 app.raise(f);
                 Default::default()
             });

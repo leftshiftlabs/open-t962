@@ -8,4 +8,5 @@ license = "GPL-3.0-only"
 embedded-graphics-core = "0.4"
 u8g2-fonts = "0.9"
 qrcodegen-no-heap = "1.8"
+t962-heat = { path = "../t962-heat" }
 t962-link = { path = "../t962-link" }

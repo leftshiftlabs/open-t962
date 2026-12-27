@@ -21,6 +21,39 @@ You need Rust and Python 3.
 That serves the web page at http://localhost:8620, the API docs at `/docs` and the oven's panel at `/panel`, with a simulated oven behind them. The password is on the panel's Wi-Fi page.
 
     cargo test
+    python3 tools/oven.py test    # the oven's real firmware, in an emulator
+
+## Install it on an oven
+
+You need an ESP32-S3 with 16 MB of flash, wired to the oven's ISP header as in [docs/wiring.html](docs/wiring.html). The oven must have an LPC2134.
+
+1. Install the [Rust toolchain for the ESP32](https://github.com/esp-rs/espup) as `esp-t962` (`espup install --name esp-t962`) and `espflash`, then put the firmware on the ESP32:
+
+       sh tools/flash.sh
+
+2. Read the oven's factory firmware and keep the file somewhere safe. It's the only way back.
+
+       python3 tools/oven.py backup factory.bin
+
+3. With the oven cold, empty and switched on, install. It takes a minute and checks the backup first.
+
+       python3 tools/oven.py install --backup factory.bin
+
+4. On the oven, press F4 for Wi-Fi. After this, updates go through the web page.
+
+## Use it with an AI assistant
+
+The oven is an MCP server. Its address and password are on its Wi-Fi page.
+
+    {
+      "mcpServers": {
+        "oven": {
+          "type": "http",
+          "url": "http://t962.local/mcp",
+          "headers": { "X-Api-Key": "the web password" }
+        }
+      }
+    }
 
 ## License
 

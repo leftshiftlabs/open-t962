@@ -166,6 +166,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-graphics-core",
  "qrcodegen-no-heap",
+ "t962-heat",
  "t962-link",
  "u8g2-fonts",
 ]

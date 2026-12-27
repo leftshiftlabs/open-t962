@@ -8,6 +8,7 @@ license = "GPL-3.0-only"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+t962-heat = { path = "../t962-heat" }
 t962-ui = { path = "../t962-ui" }
 t962-link = { path = "../t962-link" }
 t962-portal = { path = "../t962-portal" }

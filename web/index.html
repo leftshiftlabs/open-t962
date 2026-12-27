@@ -111,6 +111,7 @@ progress { width: 100%; height: 12px; accent-color: var(--act) }
   .over { left: 16px; right: 16px } .plot { height: 260px } .fields { grid-template-columns: 1fr }
   .go .big { flex: 1 }
 }
+code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -300,7 +301,8 @@ const pages = {
       <div class="drop" id="drop"><input type="file" id="file" accept=".bin,.t962" aria-label="Firmware file"><button class="main" id="install" disabled>Install</button><progress id="prog" max="100" value="0" hidden></progress><p id="upsay" role="status"></p></div></section></div>
       <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, open Settings, then Wi-Fi, on the oven.</p></section>
       <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, under Lock on the oven's Wi-Fi page.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
-      <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section></div></div>`;
+      <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
+      <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">An assistant that speaks MCP can plan profiles, start runs and read the results. Give it this address${access.password ? " and the web password as <code>X-Api-Key</code>" : ""}:</p><p style="margin-top:8px"><code>http://${wifi.state === "online" ? wifi.address : "t962.local"}/mcp</code></p><p class="soft small" style="margin-top:8px">It can switch the heater on, so stay near the oven when you use one.</p></section></div></div>`;
     if (s) $("oven").onsubmit = attempt(async e => { await api("PATCH", "/settings", Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, +v]))); say("Settings saved") });
     if ($("out")) $("out").onclick = attempt(async () => { await api("POST", "/logout"); gate() });
     let file = null;

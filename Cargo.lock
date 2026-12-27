@@ -205,10 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "t962-core"
-version = "0.1.0"
-
-[[package]]
 name = "t962-dev"
 version = "0.1.0"
 dependencies = [
@@ -249,6 +245,7 @@ name = "t962-sim"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "t962-heat",
  "t962-link",
  "t962-portal",
  "t962-ui",
@@ -260,6 +257,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-graphics-core",
  "qrcodegen-no-heap",
+ "t962-heat",
  "t962-link",
  "u8g2-fonts",
 ]

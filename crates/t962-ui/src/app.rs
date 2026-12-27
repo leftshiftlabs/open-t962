@@ -1,6 +1,7 @@
 use crate::gfx::{Fb, Pages};
 use crate::profile::{BUILTIN, Curve};
 use crate::typing::Typing;
+use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
 use t962_link::{
     self as link, Activity, End, Fault, Found, FromOven, Net, NetState, PasswordKey, Refusal,
@@ -283,6 +284,24 @@ impl App {
             Screen::Baking => Some(self.bake_temp),
             _ => None,
         }
+    }
+
+    /// The same for the heater control, which also looks ahead.
+    pub fn plan(&self) -> Option<Plan> {
+        let aim = self.setpoint()? * 10;
+        let (next, peak) = match self.screen {
+            Screen::Run => {
+                let c = self.run_curve();
+                (c.at(self.run_ms as i32 / 1000 + 10) * 10, c.peak() * 10)
+            }
+            _ => (aim, aim),
+        };
+        Some(Plan { aim, next, peak })
+    }
+
+    /// Slowest fan during a run, in percent.
+    pub fn fan_min(&self) -> u8 {
+        (self.settings[0] * 100 / 255) as u8
     }
 
     pub fn raise(&mut self, f: Fault) {

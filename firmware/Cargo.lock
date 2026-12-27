@@ -1543,7 +1543,6 @@ dependencies = [
  "leasehund",
  "sequential-storage",
  "static_cell",
- "t962-core",
  "t962-link",
  "t962-portal",
 ]
@@ -1975,10 +1974,6 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
-
-[[package]]
-name = "t962-core"
-version = "0.1.0"
 
 [[package]]
 name = "t962-link"

@@ -14,14 +14,7 @@ path = "src/main.rs"
 test = false
 bench = false
 
-[[bin]]
-name = "probe"
-path = "src/bin/probe.rs"
-test = false
-bench = false
-
 [dependencies]
-t962-core = { path = "../crates/t962-core" }
 t962-link = { path = "../crates/t962-link" }
 t962-portal = { path = "../crates/t962-portal" }
 

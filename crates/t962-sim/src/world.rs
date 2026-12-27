@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
+use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
 use t962_link::{Found, FromOven, Link, Net, NetState, ToOven};
 use t962_portal::{Body, Hub, NetCommand, Package, Request, Response, Staging, sniff};
@@ -48,8 +49,11 @@ struct Loader {
 pub struct World {
     pub app: App,
     pub fb: Fb,
-    pub temp: f32,
-    rate: f32,
+    pub air: Model,
+    heat: Heat,
+    drive: Drive,
+    /// Oven time since the heater control last ran.
+    unheated: u32,
     now: u32,
     oven: Link<FromOven, ToOven, 4>,
     told: u32,
@@ -84,8 +88,10 @@ impl World {
         World {
             app,
             fb: Fb::new(),
-            temp: 24.0,
-            rate: 0.0,
+            air: Model::new(),
+            heat: Heat::new(),
+            drive: Drive::default(),
+            unheated: 0,
             now: 0,
             oven: Link::new(rand() as u16),
             told: 0,
@@ -134,19 +140,22 @@ impl World {
         self.untold += oven_ms;
         let mut left = oven_ms;
         loop {
-            let dt = left.min(250);
-            let s = dt as f32 / 1000.0;
-            let want = match self.app.setpoint() {
-                Some(t) => ((t as f32 + 3.0 - self.temp) * 0.25).clamp(-1.3, 1.9),
-                None => (24.0 - self.temp) * 0.012,
-            };
-            self.rate += (want - self.rate) * (s / 5.0).min(1.0);
-            self.temp += self.rate * s;
-            self.app.advance(
-                if left == oven_ms { ui_ms } else { 0 },
-                dt,
-                (self.temp * 10.0) as i32,
-            );
+            let dt = left.min(STEP_MS - self.unheated);
+            self.air.step(self.drive, dt as f32 / 1000.0);
+            let temp = (self.air.temp * 10.0) as i32;
+            self.unheated += dt;
+            if self.unheated == STEP_MS {
+                self.unheated = 0;
+                let sides = [temp + 6, temp - 6];
+                self.drive = self
+                    .heat
+                    .step(sides, self.app.plan(), self.app.fan_min())
+                    .unwrap_or_else(|f| {
+                        self.app.raise(f);
+                        Drive::default()
+                    });
+            }
+            self.app.advance(if left == oven_ms { ui_ms } else { 0 }, dt, temp);
             left -= dt;
             if left == 0 {
                 break;
@@ -173,8 +182,7 @@ impl World {
                 let mut s = self.app.status();
                 s.left10 = s.temp10 + 6;
                 s.right10 = s.temp10 - 6;
-                s.heat = if s.aim.is_some() { (self.rate * 50.0).clamp(0.0, 100.0) as u8 } else { 0 };
-                s.fan = if self.rate < -0.2 { 100 } else { 8 };
+                (s.heat, s.fan) = (self.drive.heat, self.drive.fan);
                 self.oven.tell(&FromOven::Status(s), &mut |b| wire.extend(b));
             }
         }

@@ -51,13 +51,14 @@ The display is blue with pale pixels, 128 x 64. No terminal temperature sensor i
 
 In reset and in the chip's ISP mode, P0.8 and P0.9 float. Both are active low, so the heater may switch on. The heater connector is potted and can't be unplugged.
 
-This makes the **first install** the only risky one. It takes 20 to 30 seconds in ISP mode, with the oven cold and empty and someone beside the switch. Every later update goes through our own bootloader, which drives the heater pin off the whole time (section 7).
-
-The Wi-Fi board never holds RESET to stop the oven.
+- The app's and bootloader's first instructions drive both pins off.
+- Updates jump between the two without a reset, so the pins never float.
+- The first install loads a small program into the chip's RAM (`loader`), which takes about 2 seconds in ISP mode. It holds the heater off while it reads, erases and writes the flash.
+- The Wi-Fi board never holds RESET to stop the oven. It touches RESET and ISP only for `tools/oven.py`.
 
 ## 3. The serial line between the chips
 
-115200 baud, both ways. Crate `t962-link`. (Simulated)
+115200 baud, both ways. Crate `t962-link`. (Measured on hardware)
 
 - Frames are COBS packed and carry a CRC-16.
 - Commands repeat until confirmed, and arrive once and in order. Readings are sent once, 4 times a second.
@@ -102,7 +103,7 @@ The index uses the oven's own sensors. A board can run cooler than the air aroun
 
 ## 6. API
 
-Everything the web page does goes through `/api/v1`. The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
+Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 23 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
 
 | Rule | Reason |
 |---|---|
@@ -115,71 +116,76 @@ Everything the web page does goes through `/api/v1`. The full reference is [open
 
 Drop a file on the Settings page, or post it to `/api/v1/updates`. The board works out which chip it's for, and checks it before changing anything. No updates during a run.
 
-**Wi-Fi board.** The file goes to the spare one of two app slots, then the board restarts into it. If the new firmware doesn't confirm itself, the bootloader goes back to the old one. (Planned. The simulator only acts out the restart.)
+**Wi-Fi board.** The file goes to the spare one of two app slots, then the board restarts into it. If the new firmware doesn't run for 30 seconds, the next start goes back to the old one. About 30 seconds. (Measured, including a firmware that crashes on purpose.)
 
-**Oven.** Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of the program, CRC-32 of the header. Make one with `t962-dev pack`.
+**Oven.** Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of the program, CRC-32 of the header. `tools/oven.py build` makes one.
 
 | Flash | Use |
 |---|---|
-| 0x00000 to 0x01FFF, 8 KB | Bootloader. Never rewritten by an update |
-| 0x02000 to 0x1FFFF, 120 KB | App, saved curves and settings |
+| 0x00000, 8 KB | Bootloader. Never rewritten by an update |
+| 0x02000, 8 KB | Saved curves and settings, eight records in turn |
+| 0x04000, 256 bytes | Header of the installed app, written last |
+| 0x04100, 111 KB | App |
 
 1. The board stores and checks the whole file, then asks the oven to update.
 2. The app stops, turns the heater off and restarts into the bootloader.
 3. The bootloader drives the heater pin off, erases, writes in 256 byte pieces and checks the CRC.
 4. If power fails halfway, the bootloader finds no valid app and asks the board for the file again.
 
-The exchange is simulated: 60 KB took 10 seconds. The bootloader itself is planned. Flash can't be read while it's being written, so its write routine and the serial handler must run from RAM.
+An update takes 14 seconds. (Measured) The bootloader also waits for a file when the app has crashed three times in a row, or when S is held at power-on.
 
 ## 8. Fit on the oven chip
 
-Built for the chip and run in an emulator, panel and link together:
-
 | | Used | Available |
 |---|---|---|
-| Flash | 73 KB | 120 KB |
-| RAM, static plus deepest stack | 12.8 KB | 16 KB |
-| Slowest frame, not counting the display itself | 61 ms | 100 ms |
+| Bootloader | 6.2 KB | 8 KB |
+| App | 76 KB | 111 KB |
+| RAM, static plus deepest stack | 14.5 KB | 16 KB |
 
-RAM is the tight one: about 3 KB is left for drivers and heat control. The build needs a custom nightly target, because this core has no atomic instructions.
+RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.
 
-## 9. Safety rules for the oven firmware (planned)
+## 9. Heat control and safety
 
-| Condition while heating | Action |
+Crate `t962-heat`, four times a second. It heats towards where the curve will be in 10 seconds, because the elements are slow. Heater and fan switch on for part of each half second.
+
+| Condition | Action |
 |---|---|
-| Either sensor above 280 °C on a curve, or 20 above target | Heater off, fault |
-| Full heat for 60 s with under 5 °C of rise | Heater off, "sensor isn't warming up" |
+| Either sensor 25 °C above the hottest point of the run, or above 320 °C | Heater off, fault |
+| Full heat for 60 s with under 5 °C of rise | Heater off, fault |
 | Sensors differ by more than 40 °C for 10 s | Heater off, fault |
-| Main loop stalls | Watchdog resets the chip, heater off first |
+| A sensor reads the top of its range | Heater off, fault |
+| Main loop stalls for 0.6 s | The timer interrupt switches the heater off |
+| Everything stalls for 2 s | Watchdog restarts the chip, heater off first |
 
-A fault clears only with S on the oven. These numbers are starting points to tune against logged runs. Software can't switch off a heater relay that has failed closed, so don't leave the oven running unattended.
+A fault clears only with S on the oven. All of these are tested in the emulator (section 10). **None has been tried with the real heater yet**, and the numbers are starting points to tune against logged runs. Software can't switch off a heater relay that has failed closed, so don't leave the oven running unattended.
 
 ## 10. Code
 
 | Path | What | State |
 |---|---|---|
-| `crates/t962-core` | The chip's ISP protocol | Used on the real oven to read its flash |
-| `crates/t962-link` | Serial line and messages | Simulated |
-| `crates/t962-ui` | Panel | Simulated |
-| `crates/t962-portal` | Profiles, runs, passwords, API | Simulated |
+| `oven/` | Oven chip: app, bootloader, loader | On the oven. Heat not tried yet |
+| `firmware/` | ESP32-S3: Wi-Fi, web server, storage | On hardware |
+| `crates/t962-heat` | Heat control and safety rules | Emulated |
+| `crates/t962-link` | Serial line and messages | On hardware |
+| `crates/t962-ui` | Panel | On the oven |
+| `crates/t962-portal` | Profiles, runs, passwords, API, MCP | On hardware |
+| `crates/t962-chip` | Emulator of the oven chip, runs the real firmware in tests | |
 | `crates/t962-sim` | Both chips, the line and a router, for tests and the browser | |
 | `crates/t962-dev` | The same as a server on a computer | |
-| `web/` | Web page and docs page | Simulated |
-| `firmware/` | ESP32 probe | Used on hardware |
+| `web/` | Web page and docs page | On hardware |
 
-`t962-link`, `t962-ui` and `t962-portal` have no hardware in them, and the firmware will use them unchanged.
+The crates have no hardware in them, and both firmwares use them unchanged.
 
     cargo run --release -p t962-dev     # web page, docs and panel on localhost:8620
-    sh crates/t962-sim/build.sh         # rebuilds docs/simulator.html
-    python3 web/build.py                # after editing web/
-    python3 crates/t962-portal/openapi.py   # after changing the API
     cargo test
+    python3 tools/oven.py test          # the oven's real firmware, in the emulator
+    sh crates/t962-sim/build.sh         # rebuilds docs/simulator.html
+    python3 crates/t962-portal/openapi.py   # after changing the API
 
-The ESP32 network crates (esp-radio 1.0.0-rc.0, embassy-net 0.9.1, picoserve 0.21) compile together with esp-hal 1.3. They haven't been run.
+Installing is in the [README](README.md).
 
 ## 11. Next
 
-1. ESP32 firmware: Wi-Fi, web server and storage around `t962-portal`. Testable now, with the oven untouched.
-2. Oven bootloader and app: display, keys, sensors, heater control and the rules in section 9. Tested in the emulator first.
-3. First install on the oven. **This erases the factory firmware and needs an explicit go-ahead.** The backup is `backup/factory-t962.bin`, outside git. Restoring it hasn't been tried.
-4. First heat: a 50 °C bake, then an empty run beside a separate thermocouple.
+1. First heat: a 50 °C bake with someone beside the oven, then an empty run beside a separate thermocouple. The two sensors read 9 °C apart in a cool oven, so they need calibrating.
+2. Setup with a phone, over the oven's own network. Built, not tried with a real phone.
+3. Restoring the factory firmware with `tools/oven.py restore`. It uses the same steps as the install, but hasn't been tried.
