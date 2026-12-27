@@ -1,0 +1,11 @@
+[package]
+name = "t962-ui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+embedded-graphics-core = "0.4"
+u8g2-fonts = "0.9"
+qrcodegen-no-heap = "1.8"
+t962-link = { path = "../t962-link" }

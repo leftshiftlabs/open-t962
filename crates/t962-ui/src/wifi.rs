@@ -1,0 +1,457 @@
+use crate::app::{App, Key, Screen};
+use crate::gfx::{Align::*, *};
+use crate::scenes::*;
+use core::fmt::Write;
+use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
+use t962_link::{FromOven, NetState, PasswordKey, String};
+
+struct Ip([u8; 4]);
+impl core::fmt::Display for Ip {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        let [a, b, c, d] = self.0;
+        write!(f, "{a}.{b}.{c}.{d}")
+    }
+}
+
+const SHOWN: usize = 4;
+
+impl App {
+    fn is_current(&self, i: usize) -> bool {
+        self.net.state == NetState::Online
+            && self.found.get(i).is_some_and(|f| f.ssid == self.net.ssid)
+    }
+
+    pub(crate) fn wifi_key(&mut self, k: Key, asked: Option<u32>) {
+        use Key::*;
+        use Screen::*;
+        let on = self.net.state != NetState::Off;
+        match (self.screen, k) {
+            (Wifi, S) => self.go(Setup),
+            (Wifi, _) if !self.board => {}
+            (Wifi, F1) => self.tell(FromOven::Wifi(!on)),
+            (Wifi, F2) if on => {
+                self.look();
+                self.go(Networks)
+            }
+            (Wifi, F3) if on => {
+                if self.net.state != NetState::Online {
+                    self.tell(FromOven::PhoneSetup(true))
+                }
+                self.go(Scan)
+            }
+            (Wifi, F4) if self.net.state == NetState::Online => self.go(Password),
+            (Scan, S) => {
+                if self.net.state != NetState::Online {
+                    self.tell(FromOven::PhoneSetup(false))
+                }
+                self.go(Wifi)
+            }
+            (Networks, F1) => self.net_row = self.net_row.saturating_sub(1),
+            (Networks, F2) => {
+                self.net_row = (self.net_row + 1).min(self.found.len().saturating_sub(1))
+            }
+            (Networks, F3) => self.look(),
+            (Networks, F4) if self.is_current(self.net_row) => {
+                self.tell(FromOven::Forget);
+                self.go(Wifi)
+            }
+            (Networks, F4) => {
+                let Some(f) = self.found.get(self.net_row) else {
+                    return;
+                };
+                self.typing = crate::typing::Typing::new();
+                if f.locked {
+                    self.go(Typing)
+                } else {
+                    self.join()
+                }
+            }
+            (Networks, S) => self.go(Wifi),
+            (Typing, _) if self.typing.choosing() => match k {
+                S => self.typing.back(),
+                _ => self.typing.choose(k as u8),
+            },
+            (Typing, F4) => {
+                if self.typing.text.pop().is_none() {
+                    self.go(Networks)
+                }
+            }
+            (Typing, S) if self.typing.text.len() >= 8 => self.join(),
+            (Typing, S) => {}
+            (Typing, _) => self.typing.open(k as u8),
+            (Password, F1) => self.tell_password(if self.password.is_some() {
+                PasswordKey::Off
+            } else {
+                PasswordKey::On
+            }),
+            (Password, F2) if self.password.is_some() => match asked {
+                Some(_) => self.tell_password(PasswordKey::Rotate),
+                None => self.rotate_asked = Some(self.now),
+            },
+            (Password, S) => self.go(Wifi),
+            _ => {}
+        }
+    }
+
+    fn look(&mut self) {
+        self.found.clear();
+        self.net_row = 0;
+        self.scanning = true;
+        self.tell(FromOven::Scan);
+    }
+
+    fn join(&mut self) {
+        if let Some(f) = self.found.get(self.net_row) {
+            let m = FromOven::Join {
+                ssid: f.ssid.clone(),
+                password: self.typing.text.clone(),
+            };
+            self.tell(m);
+        }
+        self.typing = crate::typing::Typing::new();
+        self.go(Screen::Wifi)
+    }
+
+    pub(crate) fn wifi_word(&self) -> &str {
+        match self.net.state {
+            _ if !self.board => "No board",
+            NetState::Off => "Off",
+            NetState::Unset => "Set up",
+            NetState::Joining => "Joining",
+            NetState::Online => &self.net.ssid,
+            NetState::WrongPassword => "Wrong password",
+            NetState::NotFound => "Not found",
+            NetState::PhoneSetup => "Phone setup",
+        }
+    }
+
+    /// Small Wi-Fi fan with its foot at `x`, `y`.
+    pub(crate) fn signal(&self, fb: &mut Fb, x: i32, y: i32) {
+        let bars = match self.net.state {
+            NetState::Online => self.net.bars as i32,
+            NetState::Joining => (self.now / 250 % 5) as i32,
+            _ => 0,
+        };
+        fb.set(x, y, true);
+        for r in 1..=3 {
+            let lit = bars > r;
+            for dx in -r * 2..=r * 2 {
+                let dy = ((r * r * 6 - dx * dx) as u32).isqrt() as i32;
+                fb.set(x + dx, y - dy, lit || (dx + r) & 1 == 0 && dx.abs() > r)
+            }
+        }
+        if self.net.state == NetState::Off {
+            fb.line(x - 5, y - 7, x + 3, y + 1, true)
+        }
+    }
+
+    pub(crate) fn wifi(&self, fb: &mut Fb, age: i32) {
+        const X: i32 = 107;
+        const TOP: i32 = 21;
+        let state = self.net.state;
+        let since = self.now.wrapping_sub(self.net_at) as i32;
+        let on = self.board && state != NetState::Off;
+        let online = on && state == NetState::Online;
+        stars(fb, self.now, 40, if online { 30 } else { 14 });
+        fb.rect(0, 3, 88, 38, false);
+        if online {
+            halo(fb, X, TOP, 20 + sin((self.now / 14) as i32) * 2 / 127, 30);
+        }
+        hills(fb, 52, 11, 9);
+        for y in TOP..52 {
+            let w = (y - TOP) / 6;
+            fb.set(X - w, y, true);
+            fb.set(X + w, y, true);
+            for x in X - w + 1..X + w {
+                fb.set(x, y, (y - TOP) % 6 == 0)
+            }
+            if (y - TOP) % 12 == 3 {
+                fb.line(X - w, y, X + w, y - 3, true)
+            }
+        }
+        fb.disc(X, TOP, 2, true);
+        if on && matches!(state, NetState::Online | NetState::Joining) {
+            let burst = if online { (900 - since).max(0) / 18 } else { 0 };
+            for ring in 0..3 {
+                let r = if online {
+                    8 + ring * 6
+                } else {
+                    4 + ((self.now / 40) as i32 + ring * 8) % 24
+                } + burst;
+                let level = if online { 64 - ring * 14 } else { 70 - r * 2 };
+                for a in -30..=30 {
+                    for side in [0, 128] {
+                        let (c, s) = (cos(a + side), sin(a + side));
+                        fb.glow(X + (c * r + 64) / 127, TOP + (s * r + 64) / 127, level)
+                    }
+                }
+            }
+        }
+        let small = |fb: &mut Fb, a: &str, b: &str| {
+            fb.label(&SMALL, a, 2, 26, Left);
+            fb.label(&SMALL, b, 2, 36, Left);
+        };
+        let (title, k): (&str, [&str; 4]) = match state {
+            _ if !self.board => {
+                small(fb, "The Wi-Fi board", "isn't answering.");
+                ("No Wi-Fi", ["", "", "", ""])
+            }
+            NetState::Off => {
+                small(fb, "Turn it on to use", "the oven's web page.");
+                ("Wi-Fi is off", ["On", "", "", ""])
+            }
+            NetState::Unset | NetState::PhoneSetup => {
+                small(fb, "Find your network,", "or use your phone.");
+                ("Set up Wi-Fi", ["Off", "Find", "Phone", ""])
+            }
+            NetState::Joining => {
+                let dots = &"..."[..(age / 400 % 4) as usize];
+                fb.label(&SMALL, format_args!("Joining{dots}"), 2, 26, Left);
+                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+            }
+            NetState::WrongPassword => {
+                small(fb, "Wrong password.", "Find it again to retry.");
+                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+            }
+            NetState::NotFound => {
+                small(fb, "Out of range.", "Still looking.");
+                (&self.net.ssid, ["Off", "Find", "Phone", ""])
+            }
+            NetState::Online => {
+                fb.label(&BOLD, Ip(self.net.ip), 2, 27, Left);
+                let lock = if self.password.is_some() {
+                    "Password on"
+                } else {
+                    "Password off"
+                };
+                fb.label(&SMALL, lock, 2, 38, Left);
+                (&self.net.ssid, ["Off", "Find", "QR", "Lock"])
+            }
+        };
+        let end = title.char_indices().nth(15).map_or(title.len(), |c| c.0);
+        fb.label(&BOLD, &title[..end], 2, 13, Left);
+        keys(fb, k, "Back");
+    }
+
+    pub(crate) fn networks(&self, fb: &mut Fb) {
+        let n = self.found.len();
+        let scroll = (self.net_pos - 256).clamp(0, (n.max(SHOWN) - SHOWN) as i32 * 256) * 13 / 256;
+        for (i, f) in self.found.iter().enumerate() {
+            let y = i as i32 * 13 - scroll;
+            if !(-12..52).contains(&y) {
+                continue;
+            }
+            let end = f.ssid.char_indices().nth(17).map_or(f.ssid.len(), |c| c.0);
+            let font = if self.is_current(i) { &BOLD } else { &SMALL };
+            fb.text(font, &f.ssid[..end], 5, y + 10, Left, true);
+            for b in 0..4 {
+                let h = 2 + b * 2;
+                let lit = b < f.bars as i32;
+                fb.rect(108 + b * 3, y + 10 - h, 2, h, lit);
+                fb.set(108 + b * 3, y + 9, true);
+            }
+            if f.locked {
+                fb.rect(97, y + 5, 7, 5, true);
+                fb.rect(98, y + 2, 5, 3, true);
+                fb.rect(99, y + 3, 3, 2, false);
+            }
+        }
+        if n > 0 {
+            let bar = self.net_pos * 13 / 256 - scroll;
+            for y in bar..bar + 12 {
+                for x in 1..122 {
+                    if !((x == 1 || x == 121) && (y == bar || y == bar + 11)) {
+                        fb.flip(x, y)
+                    }
+                }
+            }
+        } else if self.scanning {
+            for i in 0..5 {
+                let r = ((self.now / 30) as i32 + i * 12) % 60;
+                for a in 0..64 {
+                    let (c, s) = (cos(a + 128), sin(a + 128));
+                    fb.glow(64 + c * r / 127, 51 + s * r / 127, 66 - r);
+                    fb.glow(64 - c * r / 127, 51 + s * r / 127, 66 - r)
+                }
+            }
+            fb.label(&BOLD, "Looking", 64, 26, Center);
+        } else {
+            fb.text(&BOLD, "No networks found", 64, 24, Center, true);
+            fb.text(&SMALL, "Move the oven closer to your router.", 64, 36, Center, true);
+        }
+        let last = if self.is_current(self.net_row) {
+            "Forget"
+        } else if n > 0 {
+            "Join"
+        } else {
+            ""
+        };
+        keys(fb, ["Up", "Down", "Scan", last], "Back");
+    }
+
+    pub(crate) fn typing(&self, fb: &mut Fb) {
+        let t = &self.typing;
+        let from = t.text.len().saturating_sub(19);
+        let end = fb.text(&MONO, &t.text[from..], 3, 11, Left, true).max(3);
+        if self.now / 400 % 2 == 0 {
+            fb.rect(end + 1, 2, 2, 10, true)
+        }
+        for x in 0..W {
+            fb.set(x, 14, x & 1 == 0)
+        }
+        if !t.choosing() {
+            let ssid = self.found.get(self.net_row).map_or("", |f| &f.ssid);
+            fb.text(&SMALL, "Password for", 64, 27, Center, true);
+            fb.text(&BOLD, ssid, 64, 40, Center, true);
+            let ready = t.text.len() >= 8;
+            let del = if t.text.is_empty() { "Back" } else { "Del" };
+            keys(fb, ["abc", "ABC", "1#", del], if ready { "Join" } else { "" });
+            if !ready {
+                fb.rect(99, 51, 29, 13, false)
+            }
+            return;
+        }
+        for k in 0..4u8 {
+            let c = t.choice(k);
+            let x = k as i32 * 25;
+            if c.is_empty() {
+                continue;
+            }
+            fb.rect(x + 1, 17, 23, 1, true);
+            fb.rect(x + 1, 51, 23, 1, true);
+            fb.rect(x, 18, 1, 33, true);
+            fb.rect(x + 24, 18, 1, 33, true);
+            let one = |c: u8| if c == b' ' { '_' } else { c as char };
+            if let [c] = *c {
+                let mut small = Fb::new();
+                small.text(&MONO, one(c), 0, 10, Left, true);
+                for y in 0..26 {
+                    for sx in 0..14 {
+                        if small.px[y as usize / 16][sx as usize / 2] >> (y / 2 % 8) & 1 != 0 {
+                            fb.set(x + 6 + sx, 22 + y, true)
+                        }
+                    }
+                }
+                continue;
+            }
+            let (per, f, tall) = match c.len() {
+                0..5 => (2, &MONO, 12),
+                5..10 => (3, &TINY, 10),
+                _ => (3, &TINY, 8),
+            };
+            let rows = c.len().div_ceil(per) as i32;
+            for (i, &c) in c.iter().enumerate() {
+                let (col, row) = ((i % per) as i32, (i / per) as i32);
+                fb.text(
+                    f,
+                    one(c),
+                    x + 13 - per as i32 * 7 / 2 + col * 7,
+                    42 - rows * tall / 2 + row * tall,
+                    Left,
+                    true,
+                );
+            }
+        }
+        keys(fb, ["F1", "F2", "F3", "F4"], "Back");
+    }
+
+    pub(crate) fn scan(&self, fb: &mut Fb) {
+        let mut text = String::<48>::new();
+        let online = self.net.state == NetState::Online;
+        let ready = online || self.net.state == NetState::PhoneSetup;
+        let _ = if online {
+            let _ = write!(text, "HTTP://{}", Ip(self.net.ip));
+            self.password.as_ref().map_or(Ok(()), |p| write!(text, "/K/{p}"))
+        } else {
+            let n = &self.net;
+            write!(text, "WIFI:T:WPA;S:{};P:{};;", n.ssid, n.setup_password)
+        };
+        fb.rect(64, 0, 64, 64, true);
+        let v = Version::new(2);
+        let (mut a, mut b) = ([0; Version::new(2).buffer_len()], [0; Version::new(2).buffer_len()]);
+        if ready && let Ok(q) = QrCode::encode_text(&text, &mut a, &mut b, QrCodeEcc::Low, v, v, Some(Mask::new(2)), true)
+        {
+            for y in 0..q.size() {
+                for x in 0..q.size() {
+                    if q.get_module(x, y) {
+                        fb.rect(71 + x * 2, 7 + y * 2, 2, 2, false)
+                    }
+                }
+            }
+        } else {
+            fb.text(&BOLD, "One moment", 96, 35, Center, false);
+        }
+        let lines: [&str; 4] = if online {
+            ["Scan to", "open the", "oven's page.", ""]
+        } else {
+            ["Scan to join", "the oven, then", "pick your", "Wi-Fi."]
+        };
+        for (i, l) in lines.into_iter().enumerate() {
+            let f = if i == 0 { &BOLD } else { &SMALL };
+            fb.text(f, l, 2, 10 + i as i32 * 10, Left, true);
+        }
+        fb.pill(1, 53, 27, 11);
+        fb.text(&SMALL, "S", 14, 62, Center, false);
+        fb.text(&SMALL, "Back", 32, 62, Left, true);
+    }
+
+    pub(crate) fn password(&self, fb: &mut Fb) {
+
+
+        let Some(p) = &self.password else {
+            fb.label(&BOLD, "Password mode is off", 64, 12, Center);
+            fb.label(&SMALL, "Anyone on your Wi-Fi can", 64, 27, Center);
+            fb.label(&SMALL, "open and run this oven.", 64, 38, Center);
+            keys(fb, ["On", "", "", ""], "Back");
+            return;
+        };
+        fb.label(&BOLD, "Web password", 64, 11, Center);
+        let age = self.now.wrapping_sub(self.password_at) as i32;
+        let mut mask = Fb::new();
+        for (i, c) in p.chars().enumerate() {
+            let i = i as i32;
+            let x = 2 + i * 9 + i / 4 * 8;
+            let c = if age < 300 + i * 90 {
+                b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+                    [(hash(self.now / 50 * 13 + i as u32) & 31) as usize] as char
+            } else {
+                c
+            };
+            mask.text(&CODE, c, x, 32, Left, true);
+        }
+        fb.stamp(&mask);
+        let hint = if self.rotate_asked.is_some() {
+            "This signs everyone out."
+        } else {
+            "For the web page and the API"
+        };
+        fb.label(&SMALL, hint, 64, 46, Center);
+        let new = if self.rotate_asked.is_some() { "Yes" } else { "New" };
+        keys(fb, ["Off", new, "", ""], "Back");
+    }
+
+    pub(crate) fn updating(&self, fb: &mut Fb) {
+        let (done, oven) = self.update;
+        let edge = done as i32 * 128 / 100;
+        stars(fb, self.now, 30, 20);
+        let r = ridge(self.curve(0), 0, W, 30);
+        for x in edge..W {
+            let v = r[x as usize] as i32;
+            fb.shade(x, H - 1 - v, 34);
+        }
+        let mut full = Fb::new();
+        mountain(&mut full, &r, H);
+        for p in 0..8 {
+            for x in 0..edge as usize {
+                fb.px[p][x] |= full.px[p][x]
+            }
+        }
+        for y in H - 1 - r[edge.min(127) as usize] as i32 - 4..H {
+            fb.set(edge, y, true)
+        }
+        let what = if oven { "Updating oven" } else { "Updating Wi-Fi" };
+        fb.label(&BOLD, what, 2, 10, Left);
+        fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
+        fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
+    }
+}

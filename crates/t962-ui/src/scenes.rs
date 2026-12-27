@@ -1,0 +1,683 @@
+use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen};
+use crate::gfx::{Align::*, *};
+use crate::profile::{BUILTIN, Curve};
+use core::fmt::{self, Display, Formatter};
+use t962_link::Fault;
+
+pub(crate) type Ridge = [i16; 128];
+
+struct Clock(i32);
+impl Display for Clock {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        write!(f, "{}:{:02}", self.0 / 60, self.0 % 60)
+    }
+}
+
+fn rise(temp: i32, h: i32) -> i32 {
+    ((temp - 20) * h / 230).clamp(0, h + 8)
+}
+
+/// Curve heights across `w` columns starting at `x0`. Columns outside are -1.
+pub(crate) fn ridge(c: Curve, x0: i32, w: i32, h: i32) -> Ridge {
+    let mut r = [-1; 128];
+    let secs = c.secs();
+    for i in 0..w {
+        if let Some(v) = r.get_mut((x0 + i) as usize) {
+            *v = rise(c.at(i * secs / (w - 1)), h) as i16
+        }
+    }
+    r
+}
+
+pub(crate) fn stars(fb: &mut Fb, now: u32, floor: i32, count: u32) {
+    for i in 0..count {
+        let h = hash(i + 40);
+        let (x, y) = ((h & 127) as i32, ((h >> 8) % floor as u32) as i32);
+        let beat = (now / 160 + (h >> 16)) % 40;
+        if beat > 1 {
+            fb.set(x, y, true)
+        }
+        if i % 7 == 0 && beat > 32 {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                fb.set(x + dx, y + dy, true)
+            }
+        }
+    }
+    let t = now % 9000;
+    if t < 420 {
+        let h = hash(now / 9000);
+        let (x, y) = (
+            20 + (h % 60) as i32 + t as i32 / 9,
+            1 + (h >> 8) as i32 % 8 + t as i32 / 26,
+        );
+        for i in 0..9 {
+            fb.glow(x - i, y - i / 3, 64 - i * 6)
+        }
+    }
+}
+
+pub(crate) fn hills(fb: &mut Fb, base: i32, h: i32, level: i32) {
+    for x in 0..W {
+        let v = h + (sin(x * 3 + 20) * h / 3 + sin(x * 7) * h / 6 + sin(x * 17 + 9) * h / 14) / 127;
+        for y in base - v..base {
+            fb.shade(x, y, if y == base - v { level * 3 } else { level })
+        }
+    }
+}
+
+/// A peak lit from the right, with a broken shadow edge falling from the summit.
+pub(crate) fn mountain(fb: &mut Fb, r: &Ridge, base: i32) {
+    let mut top = 0;
+    for x in 0..128 {
+        if r[x] > r[top] {
+            top = x
+        }
+    }
+    let crest = base - r[top] as i32;
+    for x in 0..W {
+        let v = r[x as usize] as i32;
+        if v < 0 {
+            continue;
+        }
+        for y in base - v..base {
+            let d = y - crest;
+            let edge = top as i32 + (sin(d * 23) * (3 + d / 5) + sin(d * 57) * 2) / 127 - d / 4;
+            let depth = y - (base - v);
+            fb.shade(
+                x,
+                y,
+                if x > edge {
+                    58 - depth * 2 - (x - edge) / 3
+                } else {
+                    9 - depth / 3
+                },
+            )
+        }
+        fb.set(x, base - v, true);
+        if x > 0 && r[x as usize - 1] >= 0 {
+            let p = r[x as usize - 1] as i32;
+            for y in base - v.max(p)..base - v.min(p) {
+                fb.set(x, y, true)
+            }
+        }
+    }
+}
+
+pub(crate) fn halo(fb: &mut Fb, cx: i32, cy: i32, r: i32, level: i32) {
+    let r2 = r * r;
+    let k = level * 1024 / r2.max(1);
+    for y in (cy - r).max(0)..(cy + r + 1).min(H) {
+        let dy2 = (y - cy) * (y - cy);
+        for x in (cx - r).max(0)..(cx + r + 1).min(W) {
+            let d2 = dy2 + (x - cx) * (x - cx);
+            if d2 < r2 {
+                fb.glow(x, y, (r2 - d2) * k >> 10)
+            }
+        }
+    }
+}
+
+fn sun(fb: &mut Fb, cx: i32, cy: i32, r: i32, rays: i32, now: u32) {
+    fb.disc(cx, cy, r + 2, false);
+    fb.disc(cx, cy, r, true);
+    if rays > 0 {
+        for i in 0..10 {
+            let a = i * 256 / 10 + (now / 55) as i32;
+            let len = r + 5 + rays + sin((now / 7) as i32 + i * 85) * 2 / 127;
+            for (turn, lit) in [(-7, false), (7, false), (0, true)] {
+                let (c, s) = (cos(a + turn), sin(a + turn));
+                for d in r + 3..len {
+                    fb.set(cx + (c * d + 64) / 127, cy + (s * d + 64) / 127, lit)
+                }
+            }
+        }
+    }
+}
+
+/// A moon lit by `lit`/256, filling from the right.
+fn moon(fb: &mut Fb, cx: i32, cy: i32, r: i32, lit: i32) {
+    for dy in -r..=r {
+        let w = ((r * r + r - dy * dy) as u32).isqrt() as i32;
+        let edge = w * (128 - lit) / 128;
+        for dx in -w..=w {
+            let rough = (hash((dy + 60) as u32) & 1) as i32;
+            if dx >= edge + rough || lit >= 256 {
+                let crater = |x: i32, y: i32, s: i32| {
+                    let d = (dx * 20 - x * r) * (dx * 20 - x * r)
+                        + (dy * 20 - y * r) * (dy * 20 - y * r);
+                    d < s * s * r * r
+                };
+                let sea = crater(5, -7, 6)
+                    || crater(-6, 2, 7)
+                    || crater(8, 7, 4)
+                    || crater(-2, -12, 3)
+                    || crater(1, 12, 3);
+                fb.shade(cx + dx, cy + dy, if sea && r > 9 { 38 } else { 64 })
+            } else {
+                fb.shade(cx + dx, cy + dy, if r > 9 { 5 } else { 0 })
+            }
+        }
+    }
+}
+
+pub(crate) fn button(fb: &mut Fb, s: &str) {
+    fb.rect(99, 51, 29, 13, false);
+    fb.pill(101, 53, 27, 11);
+    fb.text(&SMALL, s, 114, 62, Center, false);
+}
+
+pub(crate) fn keys(fb: &mut Fb, k: [&str; 4], main: &str) {
+    fb.rect(0, 52, W, 12, false);
+    for (i, s) in k.into_iter().enumerate() {
+        fb.text(&SMALL, s, 12 + i as i32 * 25, 62, Center, true);
+    }
+    button(fb, main);
+}
+
+impl App {
+    pub(crate) fn scene(&self, fb: &mut Fb) {
+        let age = self.now.wrapping_sub(self.entered) as i32;
+        match self.screen {
+            Screen::Boot => self.boot(fb, age),
+            Screen::Home => self.home(fb),
+            Screen::Pick => self.pick(fb),
+            Screen::Edit => self.edit(fb),
+            Screen::Bake | Screen::Baking => self.bake(fb),
+            Screen::Setup => self.setup(fb),
+            Screen::About => self.about(fb),
+            Screen::Run => self.run(fb),
+            Screen::Done => self.done(fb),
+            Screen::Fault => self.fault(fb),
+            Screen::Wifi => self.wifi(fb, age),
+            Screen::Networks => self.networks(fb),
+            Screen::Typing => self.typing(fb),
+            Screen::Scan => self.scan(fb),
+            Screen::Password => self.password(fb),
+            Screen::Update => self.updating(fb),
+        }
+    }
+
+    fn boot(&self, fb: &mut Fb, age: i32) {
+        let t = age.min(2000);
+        let up = 2000 - (2000 - t) * (2000 - t) / 2000;
+        let cy = 74 - up * 36 / 2000;
+        stars(fb, self.now, 40, ((2000 - t) / 60) as u32);
+        halo(fb, 78, cy, 14 + up * 26 / 2000, 46);
+        sun(fb, 78, cy, 9, up * 9 / 2000, self.now);
+        hills(fb, H, 12, 8);
+        mountain(fb, &ridge(self.curve(0), 0, W, 27), H);
+        let show = (age - 900) / 12;
+        if show > 0 {
+            let before = fb.px;
+            fb.label(&TITLE, "open t962", 4, 17, Left);
+            fb.dissolve(&before, show.min(64));
+        }
+    }
+
+    fn home(&self, fb: &mut Fb) {
+        stars(fb, self.now, 34, 26);
+        moon(fb, 115, 11, 8, 84);
+        hills(fb, 52, 13, 10);
+        mountain(fb, &ridge(self.curve(self.sel), 0, W, 31), 52);
+        fb.degrees(&NUM32, self.temp(), 1, 34, 3, true);
+        fb.label(
+            &SMALL,
+            if self.temp() > SAFE { "Hot" } else { "Ready" },
+            2,
+            46,
+            Left,
+        );
+        fb.label(&BOLD, self.name(self.sel), 127, 49, Right);
+        keys(fb, ["Bake", "Curve", "Set", ""], "Start");
+        if self.board {
+            self.signal(fb, 87, 61)
+        }
+    }
+
+    fn pick(&self, fb: &mut Fb) {
+        let count = self.count() as i32;
+        let ring = count * 256;
+        for back in (0..count).rev() {
+            let i = (self.sel_pos / 256 + back).rem_euclid(count);
+            let d = (i * 256 - self.sel_pos + 256).rem_euclid(ring) - 256;
+            if d > 900 {
+                continue;
+            }
+            let scale = 256 - d.max(0) * 22 / 256;
+            let w = 126 * scale / 256;
+            let base = if d < 0 {
+                51 - d * 44 / 256
+            } else {
+                51 - d * 7 / 256
+            };
+            let r = ridge(self.curve(i as usize), (W - w) / 2, w, 24 * scale / 256);
+            if d.abs() < 40 {
+                mountain(fb, &r, base);
+                continue;
+            }
+            let mut prev = -1;
+            for x in 0..W {
+                let v = r[x as usize] as i32;
+                if v >= 0 {
+                    for y in base - v..base {
+                        fb.set(x, y, false)
+                    }
+                    let p = if prev < 0 { v } else { prev };
+                    for y in base - v.max(p)..=base - v.min(p) {
+                        fb.shade(x, y, 64 - d.max(0) / 40)
+                    }
+                }
+                prev = v;
+            }
+        }
+        let c = self.curve(self.sel);
+        fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
+        fb.label(
+            &SMALL,
+            format_args!("{}C {}", c.peak(), Clock(c.secs())),
+            127,
+            9,
+            Right,
+        );
+        keys(
+            fb,
+            [
+                "<",
+                ">",
+                if self.slot(self.sel).is_some() {
+                    "Edit"
+                } else {
+                    ""
+                },
+                "",
+            ],
+            if self.sel < BUILTIN.len() || self.slot(self.sel).is_some() {
+                "Use"
+            } else {
+                "Make"
+            },
+        );
+    }
+
+    fn edit(&self, fb: &mut Fb) {
+        let c = self.curve(self.sel);
+        let r = ridge(c, 0, W, 28);
+        stars(fb, self.now, 30, 14);
+        mountain(fb, &r, 52);
+        let x = self.point as i32 * 10 * 127 / c.secs();
+        let y = 52 - r[x as usize] as i32;
+        fb.rect(x - 1, y - 14, 3, 15, false);
+        fb.line(x, y - 13, x, y, true);
+        let side = if x > 112 { -1 } else { 1 };
+        for i in 1..12 {
+            let wave = sin((self.now / 5) as i32 - i * 26) * i / 700;
+            for j in 0..6 {
+                fb.set(x + i * side, y - 13 + j + wave, i < 11 || j % 3 != 1)
+            }
+        }
+        fb.disc(x, y, 2, true);
+        fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
+        fb.label(
+            &BOLD,
+            format_args!("{}  {}C", Clock(self.point as i32 * 10), c.0[self.point]),
+            127,
+            9,
+            Right,
+        );
+        keys(fb, ["<", ">", "-5", "+5"], "Save");
+    }
+
+    fn bake(&self, fb: &mut Fb) {
+        const SEA: i32 = 38;
+        let running = self.screen == Screen::Baking;
+        let r = 8 + (self.bake_temp - 30) * 7 / 270;
+        let left = if running {
+            self.bake_left_ms / 1000
+        } else {
+            self.bake_secs
+        };
+        let high = SEA - r - 5;
+        let low = SEA + r + 1;
+        let cy = if running && !self.bake_hot {
+            low - (low - high) * (self.temp() - 24).max(0) / (self.bake_temp - 24).max(1)
+        } else if running {
+            low - (low - high) * left / self.bake_secs.max(1)
+        } else {
+            low - (low - high) * (left + 1200) / 6900
+        };
+        let cx = 62;
+        stars(fb, self.now, SEA - 8, 12);
+        halo(fb, cx, cy, r * 2 + 8 + sin((self.now / 14) as i32) / 80, 34);
+        sun(fb, cx, cy, r, 0, self.now);
+        fb.rect(0, SEA, W, H - SEA, false);
+        for x in 0..W {
+            fb.set(x, SEA, true)
+        }
+        for y in SEA + 2..52 {
+            let d = y - SEA;
+            let phase = (self.now / 9) as i32;
+            let wob = sin(phase + d * 47) * (1 + d / 4) / 127;
+            let w = r + 2 - d / 3 + sin(phase / 2 + d * 90) * 3 / 127;
+            if d % 2 == 0 {
+                for x in cx + wob - w..=cx + wob + w {
+                    fb.glow(x, y, 70 - (x - cx - wob).abs() * 3)
+                }
+                for i in 0..3u32 {
+                    let h = hash(d as u32 * 9 + i);
+                    let x = ((h & 0xfff) as i32 + self.now as i32 / (90 - d * 4)) % 150 - 10;
+                    for k in 0..2 + d / 3 {
+                        fb.set(x + k, y, true)
+                    }
+                }
+            }
+        }
+        fb.degrees(&NUM18, self.bake_temp, 1, 20, 2, false);
+        fb.label(&NUM18, Clock(left), 127, 20, Right);
+        fb.label(&SMALL, format_args!("now {}", self.temp()), 2, 32, Left);
+        let state = if !running {
+            "bake"
+        } else if self.bake_hot {
+            "left"
+        } else {
+            "heating"
+        };
+        fb.label(&SMALL, state, 126, 32, Right);
+        keys(
+            fb,
+            ["-5C", "+5C", "-5m", "+5m"],
+            if running { "Stop" } else { "Start" },
+        );
+    }
+
+    fn setup(&self, fb: &mut Fb) {
+        let scroll = (self.row_pos - 256).clamp(0, (SETUP_ROWS as i32 - 4) * 256) * 13 / 256;
+        let bar = self.row_pos * 13 / 256 - scroll;
+        for i in 0..SETUP_ROWS {
+            let y = i as i32 * 13 - scroll;
+            if !(-12..52).contains(&y) {
+                continue;
+            }
+            if i == 0 {
+                fb.text(&BOLD, "Wi-Fi", 5, y + 10, Left, true);
+                fb.text(&SMALL, self.wifi_word(), 118, y + 10, Right, true);
+                continue;
+            }
+            let i = i - 1;
+            let Some(s) = SETTINGS.get(i) else {
+                fb.text(&BOLD, "About this oven", 5, y + 10, Left, true);
+                fb.text(&BOLD, ">", 118, y + 10, Right, true);
+                continue;
+            };
+            let v = self.settings[i];
+            fb.text(&SMALL, s.name, 5, y + 10, Left, true);
+            match i {
+                0 => fb.text(&BOLD, v, 118, y + 10, Right, true),
+                1 => fb.text(
+                    &BOLD,
+                    format_args!("{}.{} s", v / 10, v % 10),
+                    118,
+                    y + 10,
+                    Right,
+                    true,
+                ),
+                2 | 4 => fb.text(
+                    &BOLD,
+                    format_args!("{}.{:02}", v / 100, v % 100),
+                    118,
+                    y + 10,
+                    Right,
+                    true,
+                ),
+                _ => {
+                    let q = (v - 100) * 25;
+                    let sign = if q < 0 { "-" } else { "+" };
+                    fb.text(
+                        &BOLD,
+                        format_args!("{sign}{}.{:02}", q.abs() / 100, q.abs() % 100),
+                        118,
+                        y + 10,
+                        Right,
+                        true,
+                    )
+                }
+            };
+        }
+        for y in bar..bar + 12 {
+            for x in 1..122 {
+                if !((x == 1 || x == 121) && (y == bar || y == bar + 11)) {
+                    fb.flip(x, y)
+                }
+            }
+        }
+        for y in 0..50 {
+            fb.shade(126, y, 14)
+        }
+        fb.rect(
+            125,
+            self.row_pos * 38 / ((SETUP_ROWS as i32 - 1) * 256),
+            3,
+            12,
+            true,
+        );
+        let opens = self.row == 0 || self.row == SETUP_ROWS - 1;
+        keys(
+            fb,
+            [
+                "Up",
+                "Down",
+                if opens { "" } else { "-" },
+                if opens { "Open" } else { "+" },
+            ],
+            "Done",
+        );
+    }
+
+    fn about(&self, fb: &mut Fb) {
+        stars(fb, self.now, 63, 30);
+        let turn = (self.now / 40) as i32;
+        let tilt = 40 + sin((self.now / 60) as i32) * 10 / 127;
+        let (st, ct, sp, cp) = (sin(turn), cos(turn), sin(tilt), cos(tilt));
+        let at = |x: i32, y: i32, z: i32| {
+            let (u, v) = ((x * ct - y * st) / 127, (x * st + y * ct) / 127);
+            (32 + u, 31 + (v * sp - z * cp) / 127)
+        };
+        const E: i32 = 17;
+        let near = [ct, -st, -ct, st];
+        let corners = [(E, E), (-E, E), (-E, -E), (E, -E)];
+        let pins = |fb: &mut Fb, front: bool| {
+            for side in 0..4 {
+                if (near[side] > 0) != front {
+                    continue;
+                }
+                for i in -3..=3 {
+                    let t = i * 5;
+                    let p = |out: i32, z: i32| match side {
+                        0 => at(t, E + out, z),
+                        1 => at(-E - out, t, z),
+                        2 => at(t, -E - out, z),
+                        _ => at(E + out, t, z),
+                    };
+                    let (a, b, c) = (p(0, 0), p(4, 0), p(5, -5));
+                    fb.line(a.0, a.1, b.0, b.1, true);
+                    fb.line(b.0, b.1, c.0, c.1, true);
+                }
+            }
+        };
+        pins(fb, false);
+        for side in 0..4 {
+            if near[side] > 0 {
+                let (a, b) = (corners[side], corners[(side + 1) % 4]);
+                for z in -4..=3 {
+                    let (p, q) = (at(a.0, a.1, z), at(b.0, b.1, z));
+                    fb.line(p.0, p.1, q.0, q.1, z == -4);
+                    fb.set(p.0, p.1, true);
+                    fb.set(q.0, q.1, true);
+                }
+            }
+        }
+        let glint = (self.now / 24) as i32 % 160 - 50;
+        for py in 0..H {
+            let v = ((py - 31) * 127 + 3 * cp) / sp;
+            for px in 0..64 {
+                let u = px - 32;
+                let (x, y) = ((u * ct + v * st) / 127, (v * ct - u * st) / 127);
+                if x.abs() <= E && y.abs() <= E {
+                    let edge = x.abs() == E || y.abs() == E;
+                    let hole = (x + 11) * (x + 11) + (y + 11) * (y + 11) < 7;
+                    let shine = 34 - (px + py / 2 - glint - 20).abs() * 4;
+                    fb.shade(px, py, if edge || hole { 64 } else { shine.max(7) })
+                }
+            }
+        }
+        pins(fb, true);
+        fb.label(&BOLD, "open t962", 126, 12, Right);
+        let [a, b, c] = self.version;
+        fb.label(&SMALL, format_args!("version {a}.{b}.{c}"), 126, 24, Right);
+        fb.label(&SMALL, "LPC2134", 126, 35, Right);
+        fb.label(&SMALL, "55 MHz, 16 KB", 126, 46, Right);
+        button(fb, "Back");
+    }
+
+    fn run(&self, fb: &mut Fb) {
+        const TALL: i32 = 46;
+        let c = self.run_curve();
+        let secs = self.run_ms as i32 / 1000;
+        let temp = self.temp();
+        let cooling = secs > c.peak_time();
+        let goal = ridge(c, 0, W, TALL);
+        let n = self.hist_len.max(1) as i32 - 1;
+        let (cx, cy) = (n, H - 1 - rise(temp, TALL));
+        let heat = (temp - 30).clamp(0, 230);
+        let pulse = sin((self.now / 9) as i32) / 64;
+        stars(fb, self.now, 40, (26 - heat / 9).max(0) as u32);
+        halo(fb, cx, cy, 10 + heat / 8 + pulse, 30 + heat / 9);
+        hills(fb, H, 15, 6);
+        for x in 0..W {
+            let past = x <= n;
+            let g = goal[x as usize] as i32;
+            let v = if past {
+                rise(self.hist[x as usize] as i32, TALL)
+            } else {
+                g
+            };
+            let top = H - 1 - v;
+            for y in top..H {
+                let depth = y - top;
+                if past {
+                    let near = 14 - (n - x).min(28) / 2;
+                    fb.shade(x, y, (54 - depth * 3 / 2 + near).max(12))
+                } else {
+                    fb.shade(x, y, if depth == 0 { 64 } else { 4 - depth / 6 })
+                }
+            }
+            if past && g < v - 1 {
+                fb.set(x, H - 1 - g, false)
+            } else if past && g > v + 1 {
+                fb.glow(x, H - 1 - g, 32)
+            }
+        }
+        let rays = if cooling { 0 } else { heat / 38 };
+        sun(fb, cx, cy, 5, rays, self.now);
+        if temp > 120 && !cooling {
+            for i in 0..9u32 {
+                let life = self.now / 11 + i * 29;
+                let (h, up) = (hash(life / 96 * 16 + i), (life % 96) as i32 / 3);
+                let x = cx + (h % 17) as i32 - 8 + sin(up * 9 + (h >> 8) as i32) * 3 / 127;
+                fb.glow(x, cy - 8 - up, 80 - up * 2)
+            }
+        }
+        fb.degrees(&NUM24, temp, 1, 25, 1, false);
+        let goal_now = c.at(secs);
+        let melt = self.run_melt();
+        let phase = if cooling && goal_now < melt.max(60) {
+            "Cooling"
+        } else if melt == 0 {
+            "Testing"
+        } else if goal_now >= melt {
+            "Reflow"
+        } else if goal_now >= melt - 70 {
+            "Soak"
+        } else {
+            "Preheat"
+        };
+        fb.label(&BOLD, phase, 2, 36, Left);
+        fb.label(&BOLD, Clock(c.secs() - secs), 126, 9, Right);
+        fb.label(&SMALL, format_args!("aim {goal_now}"), 126, 19, Right);
+        button(fb, "Stop");
+    }
+
+    fn done(&self, fb: &mut Fb) {
+        let temp = self.temp();
+        let safe = temp <= SAFE;
+        let lit = if safe {
+            256
+        } else {
+            (256 - (temp - SAFE) * 240 / 200).clamp(24, 250)
+        };
+        stars(fb, self.now, 56, 34);
+        halo(
+            fb,
+            97,
+            25,
+            25 + lit / 26 + sin((self.now / 16) as i32) / 80,
+            4 + lit / 9,
+        );
+        fb.disc(97, 25, 21, false);
+        moon(fb, 97, 25, 19, lit);
+        hills(fb, H, 11, 9);
+        fb.degrees(&NUM32, temp, 1, 34, 3, true);
+        fb.label(
+            &BOLD,
+            if safe { "Cool now" } else { "Done, still hot" },
+            2,
+            47,
+            Left,
+        );
+        fb.label(
+            &SMALL,
+            if safe {
+                "Take your board"
+            } else {
+                "Wait for 50"
+            },
+            2,
+            59,
+            Left,
+        );
+        button(fb, "OK");
+    }
+
+    fn fault(&self, fb: &mut Fb) {
+        let slide = (self.now / 60) as i32;
+        for y in 0..5 {
+            for x in 0..W {
+                fb.set(x, y, (x + y + slide) & 15 < 8)
+            }
+        }
+        let on = self.now / 500 % 2 == 0;
+        for y in 0..34 {
+            let w = y / 2 + 1;
+            for x in -w..=w {
+                fb.set(20 + x, 12 + y, on || y > 31 || x.abs() > w - 3)
+            }
+        }
+        for y in 0..12 {
+            fb.rect(19, 23 + y, 3, 1, !on)
+        }
+        fb.rect(19, 38, 3, 3, !on);
+        let (a, b) = match self.fault {
+            Fault::LeftSensor => ("Left sensor isn't", ["warming up.", "Is it plugged in?"]),
+            Fault::RightSensor => ("Right sensor isn't", ["warming up.", "Is it plugged in?"]),
+            Fault::TooHot => (
+                "It got too hot.",
+                ["Unplug the oven if", "it keeps climbing."],
+            ),
+        };
+        fb.text(&BOLD, "Heater off", 43, 19, Left, true);
+        fb.text(&SMALL, a, 43, 30, Left, true);
+        fb.text(&SMALL, b[0], 43, 39, Left, true);
+        fb.text(&SMALL, b[1], 43, 48, Left, true);
+        fb.degrees(&BOLD, self.temp(), 10, 62, 54, false);
+        button(fb, "OK");
+    }
+}
