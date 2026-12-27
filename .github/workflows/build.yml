@@ -46,6 +46,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
         with: { name: esp-t962, version: 1.100.0.0, buildtargets: esp32s3, override: false }
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: firmware -> target }
       - name: Get espflash
