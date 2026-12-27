@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>T-962 oven API</title>
+<style>
+/*FONTS*/
+:root { --scalar-font: B612, system-ui, sans-serif }
+.light-mode { --scalar-color-accent: #143ceb; --scalar-background-1: #fff; --scalar-background-2: #f3f6fa; --scalar-color-1: #0e1a4a }
+.dark-mode { --scalar-color-accent: #8fa8ff; --scalar-background-1: #0b1130; --scalar-background-2: #131c45; --scalar-background-3: #26315f; --scalar-color-1: #e4edf8 }
+</style>
+</head>
+<body>
+<div id="docs"></div>
+<script src="/docs/scalar.js"></script>
+<script>
+Scalar.createApiReference("#docs", {
+  url: "/openapi.json", theme: "none", withDefaultFonts: false, telemetry: false, hideClientButton: true, showDeveloperTools: "never",
+  agent: { disabled: true }, mcp: { disabled: true }, defaultHttpClient: { targetKey: "shell", clientKey: "curl" }, metaData: { title: "T-962 oven API" },
+});
+</script>
+</body>
+</html>
