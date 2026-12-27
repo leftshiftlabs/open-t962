@@ -1,0 +1,25 @@
+# Checks that the bootloader in the repository is what its source builds.
+name: Bootloader
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/bootloader/**", ".github/workflows/bootloader.yml"]
+  pull_request:
+    paths: ["firmware/bootloader/**"]
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          before=$(sha256sum firmware/bootloader/bootloader.bin)
+          . "$IDF_PATH/export.sh" > /dev/null
+          sh firmware/bootloader/build.sh > build.log || { tail -40 build.log; exit 1; }
+          echo "$before"
+          echo "$before" | sha256sum -c

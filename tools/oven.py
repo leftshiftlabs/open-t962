@@ -8,13 +8,17 @@
 
 `install` erases the factory firmware. It first reads the flash and stops unless
 that matches the backup, or already is this firmware. Later updates are simpler:
-drop oven.t962 on the oven's web page.
+press Install on the oven or its web page.
 """
 import argparse, binascii, glob, os, select, struct, subprocess, sys, termios, time, tty, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OVEN = os.path.join(HERE, "..", "oven")
 OUT = os.path.join(OVEN, "target")
+# A release has this file with the firmware beside it, already built.
+BUILT = os.path.exists(os.path.join(HERE, "oven-flash.img"))
+if BUILT:
+    OUT = HERE
 SIZE = 128 * 1024
 APP_PAGE, APP = 0x4000, 0x4100
 
@@ -259,7 +263,9 @@ def main():
         p.error(f"{a.what} needs a file")
     if a.what == "install" and not a.backup:
         p.error("install needs --backup FILE. Make one with `backup` first.")
-    image = build()
+    if BUILT and a.what in ("build", "test"):
+        p.error("that needs the source code")
+    image = open(f"{OUT}/oven-flash.img", "rb").read() if BUILT else build()
     if a.what == "build":
         return
     if a.what == "test":

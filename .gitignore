@@ -1,5 +1,7 @@
 target/
 web/dist/
+/dist/
+/built/
 __pycache__/
 .DS_Store
 
@@ -7,6 +9,7 @@ __pycache__/
 backup/
 *.bin
 *.t962
+!firmware/bootloader/bootloader.bin
 
 # Other people's projects, kept for reading.
 reference/

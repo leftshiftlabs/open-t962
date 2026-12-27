@@ -1,0 +1,69 @@
+# Tests everything and builds both firmwares. Used for every push and for releases.
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  oven:
+    name: Tests and oven firmware
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: ". -> target\noven -> target" }
+      - run: rustup toolchain install stable --profile minimal
+      - run: python3 web/build.py
+      - run: cargo test --locked
+      - name: Oven firmware
+        run: python3 tools/oven.py build
+      - name: Oven firmware in the emulator
+        run: cargo test --locked -p t962-chip
+      - name: A whole solder curve
+        run: cargo test --locked -p t962-chip -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oven
+          if-no-files-found: error
+          path: |
+            oven/target/oven.t962
+            oven/target/oven-flash.img
+            oven/target/loader.bin
+
+  board:
+    name: Wi-Fi board firmware
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
+        with: { name: esp-t962, version: 1.100.0.0, buildtargets: esp32s3, override: false }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: firmware -> target }
+      - name: Get espflash
+        run: |
+          curl -sSfLo /tmp/espflash.zip https://github.com/esp-rs/espflash/releases/download/v4.5.0/espflash-x86_64-unknown-linux-gnu.zip
+          echo "dcd7fd822f247df18966935bbb10c7cb4b700c87172349633e9e323ee2542717  /tmp/espflash.zip" | sha256sum -c
+          unzip -q /tmp/espflash.zip -d "$HOME/.cargo/bin"
+      - name: Build
+        working-directory: firmware
+        run: |
+          cargo build --release --locked
+          elf=target/xtensa-esp32s3-none-elf/release/open-t962
+          espflash save-image --chip esp32s3 $elf board.bin
+          espflash save-image --chip esp32s3 --merge --skip-padding --bootloader bootloader/bootloader.bin $elf board-install.bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: board
+          if-no-files-found: error
+          path: |
+            firmware/board.bin
+            firmware/board-install.bin
