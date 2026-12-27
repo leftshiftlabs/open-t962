@@ -12,6 +12,14 @@ pub struct Fb {
     pub px: Pages,
 }
 
+/// How far text reaches from its left edge.
+pub fn width(f: &FontRenderer, s: impl Display) -> i32 {
+    f.get_rendered_dimensions(format_args!("{s}"), Point::zero(), VerticalPosition::Baseline)
+        .ok()
+        .and_then(|d| d.bounding_box)
+        .map_or(0, |b| b.top_left.x + b.size.width as i32)
+}
+
 impl OriginDimensions for Fb {
     fn size(&self) -> Size {
         Size::new(W as u32, H as u32)

@@ -15,6 +15,16 @@ fn built(name: &str) -> Vec<u8> {
     std::fs::read(format!("{BUILT}{name}")).expect("run python3 tools/oven.py build first")
 }
 
+/// Where the app's variables end in RAM: the end of the last section that takes
+/// up memory but no space in the file.
+fn variables_end() -> usize {
+    let elf = built("lpc2134/release/app");
+    let word = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap()) as usize;
+    let sections = (0..word(48) & 0xFFFF).map(|i| word(32) + i * 40);
+    let end = sections.filter(|&s| word(s + 4) == 8).map(|s| word(s + 12) + word(s + 20)).max();
+    end.unwrap() - 0x4000_0000
+}
+
 #[derive(Default)]
 struct Staged(Option<Header>, Vec<u8>);
 
@@ -101,10 +111,11 @@ impl Rig {
         self.hub.update_oven(h);
     }
 
-    /// The start-up code fills the stack with 0xA5.
+    /// Memory never reached above the variables. The start-up code fills it with
+    /// 0xA5. Deep calls can skip over some, so gaps further up don't count.
     fn stack_left(&self) -> usize {
-        let runs = self.chip.bus.ram.chunks(4).collect::<Vec<_>>();
-        runs.split(|w| *w != [0xA5; 4]).map(|r| r.len() * 4).max().unwrap_or(0)
+        let stack = &self.chip.bus.ram[variables_end()..];
+        stack.chunks(4).take_while(|w| *w == [0xA5; 4]).count() * 4
     }
 
     fn picture(&self, name: &str) {
@@ -138,7 +149,7 @@ fn starts_and_shows_every_kind_of_screen() {
     }
     assert_eq!(r.chip.bus.watchdog_resets, 0);
     println!("stack left {}", r.stack_left());
-    assert!(r.stack_left() > 500, "{}", r.stack_left());
+    assert!(r.stack_left() > 1000, "{}", r.stack_left());
 }
 
 #[test]
@@ -146,8 +157,6 @@ fn wifi_pages_fit_in_memory() {
     use t962_link::{Found, Net, NetState};
     let mut r = Rig::new();
     r.ready();
-    r.press(Key::S);
-    r.press(Key::S);
     r.press(Key::S);
     r.hub.net_changed(Net { state: NetState::Online, ssid: "A name of thirty-two characters!".try_into().unwrap(), ip: [192, 168, 100, 142], bars: 3, ..Default::default() });
     let look = |r: &mut Rig, k, name| {
@@ -169,20 +178,21 @@ fn wifi_pages_fit_in_memory() {
     look(&mut r, Key::F1, "typing");
     for _ in 0..3 {
         r.press(Key::S);
-        r.press(Key::F4);
     }
-    r.press(Key::S);
-    r.hub.net_changed(Net { state: NetState::PhoneSetup, ssid: "t962-setup".try_into().unwrap(), ip: [192, 168, 4, 1], bars: 4, setup_password: "ABCD2345".try_into().unwrap() });
+    r.hub.net_changed(Net { state: NetState::PhoneSetup, ssid: "T962".try_into().unwrap(), ip: [192, 168, 4, 1], bars: 4, setup_password: "ABCD2345".try_into().unwrap() });
     r.ms(500);
-    look(&mut r, Key::F3, "phone");
+    r.press(Key::F3);
+    r.ms(1500);
+    r.picture("phone");
     r.press(Key::S);
-    look(&mut r, Key::S, "settings");
-    for _ in 0..7 {
+    r.press(Key::S);
+    look(&mut r, Key::F3, "settings");
+    for _ in 0..9 {
         r.press(Key::F2);
     }
     look(&mut r, Key::F4, "about");
     println!("stack left {}", r.stack_left());
-    assert!(r.stack_left() > 500, "{}", r.stack_left());
+    assert!(r.stack_left() > 1000, "{}", r.stack_left());
     assert_eq!(r.chip.bus.watchdog_resets, 0);
 }
 

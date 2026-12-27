@@ -80,9 +80,13 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-35 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+36 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
 
 **Keys** are drawn as small caps with their names, F1 to F4 and S, above what each one does, because the real keys are spread wider than the display. A key with no cap does nothing on that screen.
+
+**Back** is S. Where S does something else, such as Start or Save, Back is F1. In the curve editor it is F1 on the first point, and it undoes the changes. Home ignores S for the first third of a second, so pressing Back twice can't start a run. Holding a key repeats it only where it moves along or changes a number.
+
+**Bake** sets one number at a time. F2 switches between temperature and time, and the one being changed is lit from behind.
 
 **Menu** (F3 on the home screen) opens the settings.
 
@@ -173,8 +177,8 @@ An update takes 14 seconds. (Measured) The bootloader also waits for a file when
 | | Used | Available |
 |---|---|---|
 | Bootloader | 6.2 KB | 8 KB |
-| App | 80 KB | 111 KB |
-| RAM, static plus deepest stack | 14.6 KB | 16 KB |
+| App | 81 KB | 111 KB |
+| RAM, static plus deepest stack | 13.8 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.
 

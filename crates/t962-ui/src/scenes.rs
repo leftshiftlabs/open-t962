@@ -203,16 +203,13 @@ pub(crate) fn cap(fb: &mut Fb, name: &str, cx: i32, top: i32) {
     key_name(fb, name, cx, top);
 }
 
-/// What S does, on a key cap with its left edge at `x`.
-pub(crate) fn button_at(fb: &mut Fb, s: &str, x: i32) {
+/// What S does, on a key cap in the right corner, as S is the last key.
+pub(crate) fn button(fb: &mut Fb, s: &str) {
+    let x = 101;
     fb.rect(x - 1, FOOT - 2, 30, 19, false);
     fb.pill(x, FOOT, 27, 17);
     key_name(fb, "S", x + 13, FOOT);
     fb.text(&SMALL, s, x + 13, 62, Center, false);
-}
-
-pub(crate) fn button(fb: &mut Fb, s: &str) {
-    button_at(fb, s, 101)
 }
 
 /// Labels for F1 to F4 and S, each under a cap with the key's name. The keys are
@@ -226,7 +223,7 @@ pub(crate) fn keys(fb: &mut Fb, k: [&str; 4], main: &str) {
             continue;
         }
         cap(fb, name, cx, FOOT);
-        let half = (Fb::new().text(&SMALL, s, 0, 9, Left, true) + 1) / 2;
+        let half = (width(&SMALL, s) + 1) / 2;
         fb.text(&SMALL, s, cx.clamp(half, 99 - half), 62, Center, true);
     }
     if !main.is_empty() {
@@ -346,6 +343,7 @@ impl App {
         keys(
             fb,
             [
+                "Back",
                 "<",
                 ">",
                 if self.slot(self.sel).is_some() {
@@ -353,7 +351,6 @@ impl App {
                 } else {
                     ""
                 },
-                "",
             ],
             if self.sel < BUILTIN.len() || self.slot(self.sel).is_some() {
                 "Use"
@@ -395,7 +392,8 @@ impl App {
         );
         let f = self.fahrenheit();
         let (less, more) = if f { ("-10", "+10") } else { ("-5", "+5") };
-        keys(fb, ["<", ">", less, more], "Save");
+        let left = if self.point == 0 { "Back" } else { "<" };
+        keys(fb, [left, ">", less, more], "Save");
     }
 
     fn bake(&self, fb: &mut Fb) {
@@ -442,8 +440,21 @@ impl App {
                 }
             }
         }
+        // The number that + and - change is lit from behind.
+        let (x, w) = if self.bake_time {
+            let w = width(&NUM18, Clock(left)) + 3;
+            (W - w, w)
+        } else {
+            (0, width(&NUM18, self.shown(self.bake_temp)) + 16)
+        };
+        fb.rect(x, 0, w, 23, false);
         fb.degrees(&NUM18, self.shown(self.bake_temp), self.letter(), 1, 20, 2);
         fb.label(&NUM18, Clock(left), 127, 20, Right);
+        for y in 0..23 {
+            for x in x..x + w {
+                fb.flip(x, y)
+            }
+        }
         fb.label(&SMALL, format_args!("now {}{}", self.temp_shown(), self.letter()), 2, 32, Left);
         let state = if !running {
             "bake"
@@ -454,10 +465,14 @@ impl App {
         };
         fb.label(&SMALL, state, 126, 32, Right);
         let f = self.fahrenheit();
-        let (less, more) = if f { ("-10F", "+10F") } else { ("-5C", "+5C") };
+        let (other, less, more) = match (self.bake_time, f) {
+            (true, _) => ("Temp", "-5m", "+5m"),
+            (_, true) => ("Time", "-10F", "+10F"),
+            _ => ("Time", "-5C", "+5C"),
+        };
         keys(
             fb,
-            [less, more, "-5m", "+5m"],
+            [if running { "" } else { "Back" }, other, less, more],
             if running { "Stop" } else { "Start" },
         );
     }

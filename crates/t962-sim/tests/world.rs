@@ -6,7 +6,7 @@ use t962_ui::{Key, Screen};
 
 fn world() -> World {
     let mut w = locked();
-    for k in [Key::F4, Key::F4, Key::F1, Key::S, Key::S, Key::S] {
+    for k in [Key::F4, Key::F4, Key::F1, Key::S, Key::S] {
         w.key(k)
     }
     run(&mut w, 500);
@@ -259,7 +259,7 @@ fn both_lists_follow_each_other() {
     assert_eq!(call(&mut w, "PUT", "/profiles/2/oven", Value::Null).0, 200);
     run(&mut w, 500);
     assert_eq!(w.app.name(6), "Leaded 63/37");
-    for k in [Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F2, Key::F3, Key::F4, Key::S] {
+    for k in [Key::F2].into_iter().chain([Key::F3; 5]).chain([Key::F4]).chain([Key::F2; 24]).chain([Key::F4, Key::S]) {
         w.key(k)
     }
     run(&mut w, 500);

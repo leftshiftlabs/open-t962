@@ -26,7 +26,7 @@ impl App {
         use Screen::*;
         let on = self.net.state != NetState::Off;
         match (self.screen, k) {
-            (Wifi, S) => self.go(Setup),
+            (Wifi, S) => self.go(if self.wifi_from_home { Home } else { Setup }),
             (Wifi, _) if !self.board => {}
             (Wifi, F1) => self.tell(FromOven::Wifi(!on)),
             (Wifi, F2) if on => {
@@ -46,8 +46,12 @@ impl App {
                 }
                 self.go(Wifi)
             }
-            (Networks, F1) => self.net_row = self.net_row.saturating_sub(1),
+            (Networks, F1) => {
+                self.typing = crate::typing::Typing::new();
+                self.net_row = self.net_row.saturating_sub(1)
+            }
             (Networks, F2) => {
+                self.typing = crate::typing::Typing::new();
                 self.net_row = (self.net_row + 1).min(self.found.len().saturating_sub(1))
             }
             (Networks, F3) => self.look(),
@@ -59,7 +63,6 @@ impl App {
                 let Some(f) = self.found.get(self.net_row) else {
                     return;
                 };
-                self.typing = crate::typing::Typing::new();
                 if f.locked {
                     self.go(Typing)
                 } else {
@@ -72,13 +75,13 @@ impl App {
                 _ => self.typing.choose(k as u8),
             },
             (Typing, F4) => {
-                if self.typing.text.pop().is_none() {
-                    self.go(Networks)
-                }
+                self.typing.text.pop();
             }
             (Typing, S) if self.typing.text.len() >= 8 => self.join(),
-            (Typing, S) => {}
+            (Typing, S) => self.go(Networks),
             (Typing, _) => self.typing.open(k as u8),
+            // Asked for a new password, every key but Yes takes the question back.
+            (Password, F1 | S) if asked.is_some() => {}
             (Password, F1) => self.tell_password(if self.password.is_some() {
                 PasswordKey::Off
             } else {
@@ -95,6 +98,7 @@ impl App {
 
     fn look(&mut self) {
         self.found.clear();
+        self.typing = crate::typing::Typing::new();
         self.net_row = 0;
         self.scanning = true;
         self.tell(FromOven::Scan);
@@ -307,8 +311,8 @@ impl App {
             fb.text(&SMALL, "Password for", 64, 27, Center, true);
             fb.text(&BOLD, ssid, 64, 40, Center, true);
             let ready = t.text.len() >= 8;
-            let del = if t.text.is_empty() { "Back" } else { "Del" };
-            keys(fb, ["abc", "ABC", "1#", del], if ready { "Join" } else { "" });
+            let del = if t.text.is_empty() { "" } else { "Del" };
+            keys(fb, ["abc", "ABC", "1#", del], if ready { "Join" } else { "Back" });
             return;
         }
         for k in 0..4u8 {
@@ -369,7 +373,7 @@ impl App {
             let n = &self.net;
             write!(text, "WIFI:T:WPA;S:{};P:{};;", n.ssid, n.setup_password)
         };
-        fb.rect(64, 0, 64, 64, true);
+        fb.rect(0, 0, 64, 64, true);
         let v = Version::new(2);
         let (mut a, mut b) = ([0; Version::new(2).buffer_len()], [0; Version::new(2).buffer_len()]);
         if ready && let Ok(q) = QrCode::encode_text(&text, &mut a, &mut b, QrCodeEcc::Low, v, v, Some(Mask::new(2)), true)
@@ -377,12 +381,12 @@ impl App {
             for y in 0..q.size() {
                 for x in 0..q.size() {
                     if q.get_module(x, y) {
-                        fb.rect(71 + x * 2, 7 + y * 2, 2, 2, false)
+                        fb.rect(7 + x * 2, 7 + y * 2, 2, 2, false)
                     }
                 }
             }
         } else {
-            fb.text(&BOLD, "One moment", 96, 35, Center, false);
+            fb.text(&BOLD, "One moment", 32, 35, Center, false);
         }
         let lines: [&str; 4] = if online {
             ["Scan to", "open the", "oven's page.", ""]
@@ -391,9 +395,9 @@ impl App {
         };
         for (i, l) in lines.into_iter().enumerate() {
             let f = if i == 0 { &BOLD } else { &SMALL };
-            fb.text(f, l, 2, 10 + i as i32 * 10, Left, true);
+            fb.text(f, l, 67, 10 + i as i32 * 10, Left, true);
         }
-        button_at(fb, "Back", 1);
+        button(fb, "Back");
     }
 
     pub(crate) fn password(&self, fb: &mut Fb) {
@@ -427,8 +431,8 @@ impl App {
             "For the web page and the API"
         };
         fb.label(&SMALL, hint, 64, 43, Center);
-        let new = if self.rotate_asked.is_some() { "Yes" } else { "New" };
-        keys(fb, ["Off", new, "", ""], "Back");
+        let (off, new) = if self.rotate_asked.is_some() { ("", "Yes") } else { ("Off", "New") };
+        keys(fb, [off, new, "", ""], "Back");
     }
 
     pub(crate) fn updating(&self, fb: &mut Fb) {

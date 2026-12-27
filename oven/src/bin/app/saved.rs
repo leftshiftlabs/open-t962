@@ -25,6 +25,7 @@ fn word(b: &[u8], i: usize) -> u32 {
 
 impl Saved {
     /// Finds the newest good record and gives it to the panel.
+    #[inline(never)]
     pub fn load(app: &mut App) -> Self {
         let mut best = Saved { place: RECORDS - 1, count: 0, crc: 0 };
         for place in 0..RECORDS {
@@ -48,7 +49,9 @@ impl Saved {
     }
 
     /// Writes a new record if anything changed. Takes up to half a second with
-    /// interrupts off, so never call it during a run.
+    /// interrupts off, so never call it during a run. Kept out of `main`, which
+    /// would otherwise hold its buffer on the stack all the time.
+    #[inline(never)]
     pub fn update(&mut self, app: &App) {
         let mut record = [const { Page([0xFF; PAGE]) }; SIZE / PAGE];
         let bytes = unsafe { &mut *record.as_mut_ptr().cast::<[u8; SIZE]>() };

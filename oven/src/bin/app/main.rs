@@ -27,11 +27,6 @@ fn degrees(raw: [u32; 2], settings: &[i32]) -> [i32; 2] {
     [side(raw[0], &settings[2..4]), side(raw[1], &settings[4..6])]
 }
 
-/// Holding a key repeats it, on screens where it changes a number or moves along.
-fn repeats(s: Screen) -> bool {
-    matches!(s, Screen::Edit | Screen::Bake | Screen::Baking | Screen::Setup)
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn main() -> ! {
     init();
@@ -55,6 +50,7 @@ extern "C" fn main() -> ! {
     let (mut sides, mut drive) = ([240; 2], t962_heat::Drive::default());
     let (mut last, mut stepped, mut drawn, mut checked) = (now(), now(), now(), now());
     let mut held = (0, now(), app.screen);
+    let mut seen = app.screen;
     let mut leave: Option<u32> = None;
 
     loop {
@@ -78,15 +74,16 @@ extern "C" fn main() -> ! {
         }
         app.board_alive(link.alive());
 
-        let (mut pressed, down) = tick::keys();
-        if down != held.0 || app.screen != held.2 {
+        let (pressed, down) = tick::keys();
+        let mut again = false;
+        if down != held.0 {
             held = (down, t + 500, app.screen);
-        } else if repeats(app.screen) && down & !S != 0 && t.wrapping_sub(held.1) as i32 > 0 {
+        } else if app.screen == held.2 && down != 0 && t.wrapping_sub(held.1) as i32 > 0 {
             held.1 = t + 120;
-            pressed |= down & !S;
+            again = true;
         }
         for (bit, key) in [(S, Key::S), (F1, Key::F1), (F2, Key::F2), (F3, Key::F3), (F4, Key::F4)] {
-            if pressed & bit != 0 {
+            if pressed & bit != 0 || again && down & bit != 0 && app.repeats(key) {
                 app.key(key)
             }
         }
@@ -109,11 +106,12 @@ extern "C" fn main() -> ! {
         let before = app.screen;
         app.advance(t - last, t - last, (sides[0] + sides[1]) / 2);
         last = t;
-        if app.screen == Screen::Fault && held.2 != Screen::Fault {
+        if app.screen == Screen::Fault && seen != Screen::Fault {
             tick::beep(0b11111_000_11111_000_11111);
         } else if app.screen == Screen::Done && before != Screen::Done {
             tick::beep(1u32.checked_shl(app.settings[1] as u32).map_or(!0, |b| b - 1));
         }
+        seen = app.screen;
         // A stop from any source counts at once, not at the next step.
         if !app.heating() {
             drive.heat = 0

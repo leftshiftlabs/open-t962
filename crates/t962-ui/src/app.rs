@@ -123,13 +123,19 @@ pub struct App {
     pub sel_pos: i32,
     pub row: usize,
     pub row_pos: i32,
+    /// The curve chosen before the list was opened, as [`App::mark`] gives it.
+    was: usize,
     pub point: usize,
+    /// The curve as it was before editing, or `None` for a new one.
+    before: Option<link::Curve>,
     pub slots: [Option<link::Curve>; SLOTS],
     /// Curve sent over Wi-Fi for this run only.
     pub guest: Option<link::Curve>,
     pub settings: [i32; SETTINGS.len()],
     pub bake_temp: i32,
     pub bake_secs: i32,
+    /// Whether + and - change the time instead of the temperature.
+    pub bake_time: bool,
     pub bake_left_ms: i32,
     pub bake_hot: bool,
     pub run_ms: u32,
@@ -143,6 +149,8 @@ pub struct App {
     pub news: News,
     pub net: Net,
     pub net_at: u32,
+    /// Whether Wi-Fi was opened from the home screen, not the menu.
+    pub(crate) wifi_from_home: bool,
     pub found: Vec<Found, 10>,
     pub scanning: bool,
     pub net_row: usize,
@@ -175,12 +183,15 @@ impl App {
             sel_pos: 0,
             row: 0,
             row_pos: 0,
-            point: 24,
+            was: 0,
+            point: 0,
+            before: None,
             slots: [const { None }; SLOTS],
             guest: None,
             settings: [8, 10, 100, 100, 100, 100, 0],
             bake_temp: 120,
             bake_secs: 3600,
+            bake_time: false,
             bake_left_ms: 0,
             bake_hot: false,
             run_ms: 0,
@@ -198,6 +209,7 @@ impl App {
                 setup_password: String::new(),
             },
             net_at: 0,
+            wifi_from_home: false,
             found: Vec::new(),
             scanning: false,
             net_row: 0,
@@ -221,6 +233,20 @@ impl App {
     pub fn slot(&self, i: usize) -> Option<usize> {
         let n = i.checked_sub(BUILTIN.len())?;
         (0..SLOTS).filter(|&s| self.slots[s].is_some()).nth(n)
+    }
+
+    /// Names a line of the curve list in a way that holds when others come and go.
+    fn mark(&self, i: usize) -> usize {
+        self.slot(i).map_or(i, |s| BUILTIN.len() + s)
+    }
+
+    /// The line a mark stands for, or the first if that curve is gone.
+    fn place(&self, mark: usize) -> usize {
+        match mark.checked_sub(BUILTIN.len()) {
+            None => mark,
+            Some(s) if self.slots[s].is_some() => BUILTIN.len() + self.slots[..s].iter().flatten().count(),
+            _ => 0,
+        }
     }
 
     fn used(&self) -> usize {
@@ -279,13 +305,26 @@ impl App {
             temps: BUILTIN[0].temps.iter().copied().collect(),
         });
         self.sel = BUILTIN.len() + self.slots[..s].iter().flatten().count();
-        self.point = 24;
+        self.before = None;
+        self.point = 0;
         self.go(Screen::Edit);
+    }
+
+    /// Leaves the editor with the curve as it was.
+    fn undo(&mut self) {
+        if let Some(s) = self.slot(self.sel) {
+            self.slots[s] = self.before.take();
+        }
+        self.sel = self.sel.min(self.used());
+        self.go(Screen::Pick)
     }
 
     fn set_slot(&mut self, slot: usize, curve: Option<link::Curve>) {
         let held = self.slot(self.sel);
         let fresh = held.is_none() && self.sel >= BUILTIN.len();
+        if self.screen == Screen::Edit && held == Some(slot) {
+            self.before.clone_from(&curve)
+        }
         self.slots[slot] = curve;
         if held.is_some_and(|h| self.slots[h].is_none()) || fresh {
             self.sel = 0;
@@ -429,6 +468,7 @@ impl App {
         self.go(Screen::Baking);
     }
 
+    #[inline(never)]
     pub fn key(&mut self, k: Key) {
         use Key::*;
         use Screen::*;
@@ -436,21 +476,40 @@ impl App {
         let count = self.count();
         match (self.screen, k) {
             (Boot, _) => self.go(Home),
-            (Home, F1) => self.go(Bake),
-            (Home, F2) => self.go(Pick),
+            (Home, F1) => {
+                self.bake_time = false;
+                self.go(Bake)
+            }
+            (Home, F2) => {
+                self.was = self.mark(self.sel);
+                self.go(Pick)
+            }
             (Home, F3) => self.go(Setup),
-            (Home, F4) if self.board => self.go(Wifi),
+            (Home, F4) if self.board => {
+                self.wifi_from_home = true;
+                self.go(Wifi)
+            }
+            // A second press of Back must not start the heater.
+            (Home, S) if self.now.wrapping_sub(self.entered) < DISSOLVE_MS => {}
             (Home, S) => {
                 self.guest = None;
                 self.start_run()
             }
-            (Pick, F1) => self.sel = (self.sel + count - 1) % count,
-            (Pick, F2) => self.sel = (self.sel + 1) % count,
-            (Pick, F3 | S) if self.sel >= self.used() => self.new_curve(),
-            (Pick, F3) if self.slot(self.sel).is_some() => {
-                self.point = self.point.min(self.curve(self.sel).0.len() - 1);
-                self.go(Edit)
+            (Pick, F1) => {
+                self.sel = self.place(self.was);
+                self.go(Home)
             }
+            (Pick, F2) => self.sel = (self.sel + count - 1) % count,
+            (Pick, F3) => self.sel = (self.sel + 1) % count,
+            (Pick, S) if self.sel >= self.used() => self.new_curve(),
+            (Pick, F4) => {
+                if let Some(s) = self.slot(self.sel) {
+                    self.before.clone_from(&self.slots[s]);
+                    self.point = 0;
+                    self.go(Edit)
+                }
+            }
+            (Edit, F1) if self.point == 0 => self.undo(),
             (Edit, F1) => self.point = self.point.saturating_sub(1),
             (Edit, F2) => self.point = (self.point + 1).min(self.curve(self.sel).0.len() - 1),
             (Edit, F3 | F4) => {
@@ -462,8 +521,10 @@ impl App {
                     c.temps[self.point] = v as u16
                 }
             }
-            (Bake | Baking, F1 | F2) => {
-                self.bake_temp = self.step(self.bake_temp, k == F2, BAKE_MIN)
+            (Bake, F1) => self.go(Home),
+            (Bake | Baking, F2) => self.bake_time = !self.bake_time,
+            (Bake | Baking, F3 | F4) if !self.bake_time => {
+                self.bake_temp = self.step(self.bake_temp, k == F4, BAKE_MIN)
             }
             (Bake, F3) => self.bake_secs = (self.bake_secs - 300).max(300),
             (Bake, F4) => self.bake_secs = (self.bake_secs + 300).min(5700),
@@ -475,8 +536,12 @@ impl App {
             }
             (Setup, F1) => self.row = self.row.saturating_sub(1),
             (Setup, F2) => self.row = (self.row + 1).min(SETUP_ROWS - 1),
+            (Setup, F3) if self.row == 0 || self.row > SETTINGS.len() => {}
             (Setup, F3 | F4) => match self.row {
-                0 => self.go(Wifi),
+                0 => {
+                    self.wifi_from_home = false;
+                    self.go(Wifi)
+                }
                 r if r == SETTINGS.len() + 1 => self.go(Firmware),
                 r if r > SETTINGS.len() => self.go(About),
                 r => {
@@ -511,6 +576,21 @@ impl App {
             }
             (Wifi | Networks | Typing | Scan | Password, _) => self.wifi_key(k, asked),
             _ => {}
+        }
+    }
+
+    /// Whether holding a key repeats it: only where it moves along or changes a
+    /// number, never where it opens or leaves a screen.
+    pub fn repeats(&self, k: Key) -> bool {
+        use Key::*;
+        match (self.screen, k) {
+            (_, S) => false,
+            (Screen::Edit, F1) => self.point > 0,
+            (Screen::Edit, _) | (Screen::Bake | Screen::Baking, F3 | F4) => true,
+            (Screen::Setup | Screen::Networks, F1 | F2) => true,
+            (Screen::Setup, _) => self.row > 0 && self.row <= SETTINGS.len(),
+            (Screen::Typing, F4) => !self.typing.choosing(),
+            _ => false,
         }
     }
 
@@ -620,6 +700,7 @@ impl App {
         })
     }
 
+    #[inline(never)]
     pub fn incoming(&mut self, m: ToOven) {
         match m {
             // The board says this when it starts, often too soon to be missed.
@@ -828,6 +909,7 @@ mod tests {
     fn home() -> App {
         let mut a = App::new();
         a.key(Key::S);
+        a.now += DISSOLVE_MS;
         a
     }
 
@@ -1109,7 +1191,7 @@ mod tests {
     fn choosing_a_curve_settles_on_it() {
         let mut a = home();
         a.key(Key::F2);
-        a.key(Key::F1);
+        a.key(Key::F2);
         for _ in 0..100 {
             a.advance(40, 40, 240);
         }
@@ -1130,21 +1212,117 @@ mod tests {
         a.screen = Screen::Bake;
         a.bake_temp = 120;
         let mut seen = Vec::<i32, 8>::new();
-        for k in [Key::F2, Key::F2, Key::F1, Key::F1, Key::F1] {
+        for k in [Key::F4, Key::F4, Key::F3, Key::F3, Key::F3] {
             a.key(k);
             let _ = seen.push(a.shown(a.bake_temp));
         }
         assert_eq!(seen, [250, 260, 250, 240, 230]);
         for _ in 0..60 {
-            a.key(Key::F2)
+            a.key(Key::F4)
         }
         assert_eq!(a.bake_temp, BAKE_MAX);
-        a.key(Key::F1);
+        a.key(Key::F3);
         assert_eq!(a.shown(a.bake_temp), 570);
         for _ in 0..60 {
-            a.key(Key::F1)
+            a.key(Key::F3)
         }
         assert_eq!(a.bake_temp, BAKE_MIN);
+    }
+
+    #[test]
+    fn bake_changes_one_number_at_a_time_and_can_be_left() {
+        let mut a = home();
+        for k in [Key::F1, Key::F4, Key::F2, Key::F3, Key::F3] {
+            a.key(k)
+        }
+        assert_eq!((a.bake_temp, a.bake_secs), (125, 3000));
+        a.key(Key::F1);
+        assert_eq!((a.screen, a.setpoint()), (Screen::Home, None));
+        for k in [Key::F1, Key::S, Key::F1, Key::F4, Key::F2, Key::F4] {
+            a.key(k)
+        }
+        assert_eq!((a.screen, a.setpoint(), a.bake_left_ms), (Screen::Baking, Some(130), 3_300_000));
+    }
+
+    #[test]
+    fn leaving_the_curve_list_keeps_the_curve_chosen_before() {
+        let mut a = online();
+        for (slot, name) in [(1, "One"), (3, "Three")] {
+            a.incoming(ToOven::Slot { slot, curve: Some(curve(name, &[50, 100])) });
+        }
+        a.sel = 6;
+        for k in [Key::F2, Key::F3, Key::F3, Key::F3] {
+            a.key(k)
+        }
+        a.incoming(ToOven::Slot { slot: 0, curve: Some(curve("Zero", &[50, 100])) });
+        a.key(Key::F1);
+        assert_eq!((a.screen, a.name(a.sel)), (Screen::Home, "Three"));
+    }
+
+    #[test]
+    fn leaving_the_editor_undoes_it() {
+        let mut a = online();
+        let mine = curve("Mine", &[50, 100, 150]);
+        a.incoming(ToOven::Slot { slot: 0, curve: Some(mine.clone()) });
+        while a.outgoing().is_some() {}
+        a.sel = 5;
+        for k in [Key::F2, Key::F4, Key::F4, Key::F2, Key::F4] {
+            a.key(k)
+        }
+        assert_ne!(a.slots[0], Some(mine.clone()));
+        assert!(a.repeats(Key::F1));
+        a.key(Key::F1);
+        assert!(a.screen == Screen::Edit && !a.repeats(Key::F1));
+        a.key(Key::F1);
+        assert_eq!((a.screen, &a.slots[0]), (Screen::Pick, &Some(mine)));
+        assert_eq!(a.outgoing(), None);
+
+        a.key(Key::F3);
+        a.key(Key::S);
+        assert_eq!((a.screen, a.name(a.sel)), (Screen::Edit, "Mine 2"));
+        a.key(Key::F1);
+        assert_eq!((a.screen, a.name(a.sel), a.slots[1].is_none()), (Screen::Pick, "New curve", true));
+    }
+
+    #[test]
+    fn back_goes_to_the_screen_before() {
+        let mut a = online();
+        for (keys, to) in [
+            (&[Key::F4, Key::S][..], Screen::Home),
+            (&[Key::F3, Key::F4, Key::S], Screen::Setup),
+            (&[Key::S], Screen::Home),
+        ] {
+            keys.iter().for_each(|k| a.key(*k));
+            assert_eq!(a.screen, to);
+        }
+        // Too soon after Back to be meant as Start.
+        a.key(Key::S);
+        assert_eq!((a.screen, a.setpoint()), (Screen::Home, None));
+        a.now += DISSOLVE_MS;
+        a.key(Key::S);
+        assert_eq!(a.screen, Screen::Run);
+    }
+
+    #[test]
+    fn a_half_typed_password_is_kept_for_its_network_only() {
+        let mut a = online();
+        a.incoming(ToOven::Net(Net { state: NetState::Unset, ..Default::default() }));
+        a.key(Key::F4);
+        a.key(Key::F2);
+        for (index, ssid) in [(0, "One"), (1, "Two")] {
+            let network = Some(Found { ssid: ssid.try_into().unwrap(), bars: 3, locked: true });
+            a.incoming(ToOven::Found { index, network });
+        }
+        a.key(Key::F4);
+        a.typing.text.push_str("abc").unwrap();
+        a.key(Key::S);
+        assert_eq!(a.screen, Screen::Networks);
+        a.key(Key::F4);
+        assert_eq!((a.screen, a.typing.text.as_str()), (Screen::Typing, "abc"));
+        for k in [Key::S, Key::F2, Key::F4] {
+            a.key(k)
+        }
+        assert_eq!((a.screen, a.typing.text.as_str()), (Screen::Typing, ""));
     }
 
     #[test]

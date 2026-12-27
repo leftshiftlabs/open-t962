@@ -66,15 +66,19 @@ pub fn visit(name: &str) -> World {
         go(&mut w, &[F4, F1], 0);
         w.hub.join("Workshop", "correct horse");
         settle(&mut w, 2500);
-        go(&mut w, &[S, S], 0);
+        go(&mut w, &[S], 0);
     }
     match name {
         "Home" => {}
         "Curves" => go(&mut w, &[F2], 0),
-        "Edit" => go(&mut w, &[F2, F1, F3], 0),
+        "Edit" => {
+            go(&mut w, &[F2, F2, F2, F4], 0);
+            go(&mut w, &[F2; 24], 0)
+        }
         "Bake" => go(&mut w, &[F1], 0),
+        "Bake time" => go(&mut w, &[F1, F2], 0),
         "Baking" => go(&mut w, &[F1, S], 1_900_000),
-        "Bake in Fahrenheit" => go(&mut w, &[F3, F2, F4, S, F1, F2], 0),
+        "Bake in Fahrenheit" => go(&mut w, &[F3, F2, F4, S, F1, F4], 0),
         "Settings" => go(&mut w, &[F3, F2], 0),
         "About" => {
             go(&mut w, &[F3], 0);
@@ -166,12 +170,13 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 35] = [
+pub const VIEWS: [&str; 36] = [
     "Boot",
     "Home",
     "Curves",
     "Edit",
     "Bake",
+    "Bake time",
     "Baking",
     "Bake in Fahrenheit",
     "Settings",
