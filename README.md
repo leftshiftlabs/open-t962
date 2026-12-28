@@ -25,7 +25,7 @@ open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP
 
 **The same oven in your browser.** Start a run from your desk and watch it live on a phone or computer, on a large chart or on a copy of the oven's own screen with its keys. It needs no app, account or cloud.
 
-<img src="docs/images/oven.png" width="100%" alt="The web page during a run, at 197 °C and cooling">
+<img src="docs/images/oven.png" width="100%" alt="The web page during a run, planned and measured on one chart">
 
 **An answer to "did that work?"** Tell it which solder paste you use. Every run is recorded and checked against the limits on that paste's data sheet: how fast it heated, how long it soaked, how long it stayed melted, and how hot it got.
 
