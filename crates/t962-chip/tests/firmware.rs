@@ -246,7 +246,7 @@ fn runs_a_whole_solder_curve() {
     assert_eq!(r.ask("POST", "/api/v1/start", r#"{"profile":1}"#).0, 202);
     r.ms(2000);
     assert_eq!(r.hub.status.activity, Activity::Reflow);
-    let (mut top, mut off, mut behind) = (0, 0, 0);
+    let (mut top, mut off, mut behind, mut full) = (0, 0, 0, 0);
     while r.hub.status.activity == Activity::Reflow {
         r.ms(1000);
         let s = r.hub.status;
@@ -254,8 +254,12 @@ fn runs_a_whole_solder_curve() {
         // The oven can't cool as fast as the last part asks.
         if (60..200).contains(&s.elapsed) {
             let by = (s.temp10 - s.aim.unwrap_or(0) as i16 * 10).abs();
-            // At full heat it's the oven that is slow.
-            if s.heat < 100 { off = off.max(by) } else { behind = behind.max(by) }
+            // At full heat it's the oven that is slow. The elements take their
+            // time, so it still is for a few seconds after that.
+            if s.heat == 100 {
+                full = s.elapsed
+            }
+            if s.elapsed > full + 5 { off = off.max(by) } else { behind = behind.max(by) }
         }
         if s.elapsed % 30 == 0 {
             println!("{:4} s aim {:?} temp {} heat {} fan {}", s.elapsed, s.aim, s.temp10, s.heat, s.fan);
