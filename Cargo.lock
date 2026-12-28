@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "t962-chip"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "armv4t_emu",
  "serde_json",
@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "t962-dev"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "t962-link",
  "t962-portal",
@@ -393,14 +393,14 @@ dependencies = [
 
 [[package]]
 name = "t962-heat"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "t962-link",
 ]
 
 [[package]]
 name = "t962-link"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "heapless",
  "postcard",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "t962-portal"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ed25519-dalek",
  "postcard",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "t962-sim"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "serde_json",
  "t962-heat",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "t962-ui"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "embedded-graphics-core",
  "qrcodegen-no-heap",
