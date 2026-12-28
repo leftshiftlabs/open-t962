@@ -422,6 +422,7 @@ impl Hub {
             }
             if now.wrapping_sub(self.update_begun) > 120_000 {
                 self.oven_update = None;
+                self.updates.steps = 0;
                 self.updated = Some(false);
             }
         }
@@ -472,6 +473,7 @@ impl Hub {
                 {
                     self.updated = Some(version == h.version);
                     self.oven_update = None;
+                    self.updates.steps = 0;
                 }
                 self.oven_version = Some(version);
                 let _ = self.link.send(ToOven::Version(VERSION));
@@ -527,6 +529,7 @@ impl Hub {
                 self.refusal = Some(r);
                 if self.oven_update.is_some() {
                     self.oven_update = None;
+                    self.updates.steps = 0;
                     self.updated = Some(false);
                 }
             }

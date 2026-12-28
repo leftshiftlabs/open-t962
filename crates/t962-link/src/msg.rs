@@ -202,6 +202,19 @@ pub enum ToOven {
     /// The board's version, in answer to the oven's `Hello`. Its own `Hello` is
     /// lost when the oven starts later.
     Version(Version),
+    /// How far an update of several steps is. It stays on the panel from the
+    /// first step to the last, through the board's restart.
+    Step { step: u8, steps: u8, doing: Doing },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Doing {
+    /// Percent done.
+    Download(u8),
+    /// The board is starting its new firmware.
+    Restart,
+    /// The oven's own firmware comes in.
+    Oven,
 }
 
 /// [`FromOven`] as the bootloader sends it. It has 8 KB to fit in, so it leaves

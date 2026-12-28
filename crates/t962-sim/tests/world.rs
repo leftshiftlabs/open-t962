@@ -406,11 +406,28 @@ fn a_release_is_found_and_put_on_both_chips_from_the_panel() {
     until(&mut w, 5, "found", |w| w.app.news == News::New([9, 0, 0]));
     w.key(Key::F4);
     until(&mut w, 5, "panel shows it", |w| w.app.screen == Screen::Update);
-    assert_eq!(get(&mut w, "/updates")["installing"]["step"], "download");
+    let now = |w: &mut World| {
+        let i = get(w, "/updates")["installing"].clone();
+        (i["step"].as_str().unwrap_or("").to_string(), i["number"].as_u64(), i["of"].as_u64())
+    };
+    assert_eq!(now(&mut w), ("download".into(), Some(1), Some(3)));
     assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 1})).0, 409);
-    until(&mut w, 20, "restarted", |w| w.hub.updates.running == 1);
+    let stays = |w: &mut World| w.app.version == [9, 0, 0] || w.app.screen == Screen::Update;
+    until(&mut w, 20, "restarted", |w| {
+        assert!(stays(w));
+        w.hub.updates.running == 1
+    });
     assert_eq!(w.app.version, current, "the oven waits for the board");
-    until(&mut w, 60, "oven updated", |w| w.app.version == [9, 0, 0]);
+    assert_eq!(now(&mut w), ("board".into(), Some(2), Some(3)));
+    until(&mut w, 60, "the oven's turn", |w| {
+        assert!(stays(w));
+        w.app.update.1
+    });
+    assert_eq!(now(&mut w), ("oven".into(), Some(3), Some(3)));
+    until(&mut w, 60, "oven updated", |w| {
+        assert!(stays(w), "the panel left the update");
+        w.app.version == [9, 0, 0]
+    });
     until(&mut w, 5, "done", |w| get(w, "/updates")["installing"].is_null());
     assert_eq!(get(&mut w, "/updates")["last"], "installed");
 }

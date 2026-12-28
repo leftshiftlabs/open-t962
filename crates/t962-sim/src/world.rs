@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
-use t962_link::{Found, FromOven, Link, Mirror, Net, NetState, ToOven};
+use t962_link::{Doing, Found, FromOven, Link, Mirror, Net, NetState, ToOven};
 use t962_portal::release::{File, Release};
 use t962_portal::{Body, Fetch, Hub, NetCommand, Package, Post, Reply, Request, Response, Staging, VERSION, sniff};
 use t962_ui::{App, Fb, Key, Screen};
@@ -145,6 +145,10 @@ impl World {
 
     pub fn show_update(&mut self, percent: u8) {
         self.app.incoming(ToOven::BoardUpdate(percent))
+    }
+
+    pub fn show_step(&mut self, step: u8, doing: Doing) {
+        self.app.incoming(ToOven::Step { step, steps: 3, doing })
     }
 
     /// `ui_ms` is real time, for the panel and the serial line. `oven_ms` is

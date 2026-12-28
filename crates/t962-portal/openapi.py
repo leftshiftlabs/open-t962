@@ -73,7 +73,7 @@ schemas = {
     "Updates": obj(board=about(S, "Version on the Wi-Fi board"), oven=about(maybe(S), "Version on the oven"), 
         latest=about(maybe(obj(version=S, newer=about(B, "Whether either chip has something older"), page=about(S, "Its page on GitHub"))), "The newest release, once one has been found"),
         checking=B, checked=about(maybe(I), "Unix time of the last answer from GitHub"), automatic=about(B, "Whether to check once a day. Nothing is installed without being asked for."),
-        installing=maybe(obj(step=about({"type": "string", "enum": ["download", "board", "oven"]}, "Downloading, starting the Wi-Fi board's new firmware, or sending the oven its own"), version=maybe(S), percent=maybe(I))),
+        installing=maybe(obj(step=about({"type": "string", "enum": ["download", "board", "oven"]}, "Downloading, starting the Wi-Fi board's new firmware, or sending the oven its own"), number=about(maybe(I), "Which step this is. Null for a file someone sent"), of=maybe(I), version=maybe(S), percent=maybe(I))),
         last=maybe({"type": "string", "enum": ["installed", "failed"]}), problem=about(maybe(S), "What went wrong last time")),
 }
 gone = obj(deleted=I)

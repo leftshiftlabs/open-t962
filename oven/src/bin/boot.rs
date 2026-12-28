@@ -98,7 +98,11 @@ extern "C" fn main() -> ! {
         jump(APP)
     }
     lcd::init();
-    let mut scene = Scene::new(!asked);
+    // The app has drawn the start of it already, with more words than fit here.
+    let mut scene = Scene { sun: climb::place(0, 1), waiting: !asked };
+    if !asked {
+        scene = Scene::new(true)
+    }
     put(CRASHES, NO_CRASHES);
     let mut boot = count_start() ^ 0xB007;
 
@@ -130,7 +134,9 @@ fn take_program(boot: u16, scene: &mut Scene) {
             ToBoot::UpdateBegin(h) if h.check().is_ok() => {
                 taking = Some((h, 0));
                 heard = now();
-                *scene = Scene::new(false);
+                if scene.waiting || scene.sun != climb::place(0, 1) {
+                    *scene = Scene::new(false)
+                }
             }
             ToBoot::UpdateChunk { at, data } => {
                 let Some((h, done)) = &mut taking else {

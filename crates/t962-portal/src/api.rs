@@ -211,7 +211,16 @@ impl Hub {
     /// Whether the oven can start something new, or be updated.
     pub fn ready(&self) -> Result<(), (u16, String)> {
         self.oven()?;
-        if self.oven_update.is_some() || self.busy_updating() || self.status.activity == Activity::Updating {
+        if self.status.activity == Activity::Updating {
+            return no(409, "An update is being installed.");
+        }
+        self.unoccupied()
+    }
+
+    /// The same, but the oven may be showing an update that is under way.
+    pub(crate) fn unoccupied(&self) -> Result<(), (u16, String)> {
+        self.oven()?;
+        if self.oven_update.is_some() || self.busy_updating() {
             no(409, "An update is being installed.")
         } else if self.heating() || self.starting() {
             no(409, "The oven is already running.")

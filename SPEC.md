@@ -87,7 +87,7 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-44 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+46 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
 
 **Keys** are drawn as small caps with their names, F1 to F4 and S, above what each one does, because the real keys are spread wider than the display. A key with no cap does nothing on that screen.
 
@@ -119,7 +119,7 @@ When it can't get on the saved network, or the board stops answering, the home s
 
 **Degrees**, in the menu, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.
 
-**Firmware**, in the menu, shows the version on each chip and any new release. Without Wi-Fi it says so. **Join** tries the saved network again with one press and **Wi-Fi** opens that page. **Check** asks GitHub now and **Install** updates both chips. A dot on the home screen means there is a new version.
+**Firmware**, in the menu, shows the version on each chip and any new release. Without Wi-Fi it says so. **Join** tries the saved network again with one press and **Wi-Fi** opens that page. **Check** asks GitHub now and **Install** updates both chips. It is one update in three steps that never leaves its screen: downloading, starting the Wi-Fi board's new firmware, and updating the oven. A dot on the home screen means there is a new version.
 
 ## 5. Profiles, the way process engineers do it
 

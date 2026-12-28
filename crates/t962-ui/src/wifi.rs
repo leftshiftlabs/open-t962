@@ -4,7 +4,7 @@ use crate::scenes::*;
 use core::fmt::Write;
 use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
 use crate::typing::{ACTIONS, COLUMNS, Cell};
-use t962_link::{FromOven, NetState, PasswordKey, String, climb};
+use t962_link::{Doing, FromOven, NetState, PasswordKey, String, climb};
 
 struct Ip([u8; 4]);
 impl core::fmt::Display for Ip {
@@ -434,15 +434,35 @@ impl App {
 
     pub(crate) fn updating(&self, fb: &mut Fb) {
         let (done, oven) = self.update;
-        climbing(fb, climb::place(done as u32, 100));
+        let doing = self.step.map(|s| s.2);
+        let sun = if doing == Some(Doing::Restart) {
+            // Nobody knows how far a restart is, so the sun walks to and fro.
+            let t = self.now / 64 % 238;
+            climb::place(t.min(238 - t), 119)
+        } else {
+            climb::place(done as u32, 100)
+        };
+        climbing(fb, sun);
+        if !oven {
+            stars(fb, self.now, 24, 9)
+        }
         fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
+        if let Some((step, steps, _)) = self.step {
+            fb.label(&SMALL, format_args!("{step} of {steps}"), 126, 21, Right);
+        }
         if oven {
             // The bootloader takes over from here and adds how far it is.
             fb.label(&BOLD, "Updating oven", 2, 10, Left);
         } else {
-            stars(fb, self.now, 24, 9);
-            fb.label(&BOLD, "Updating Wi-Fi", 2, 10, Left);
-            fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
+            let title = match doing {
+                Some(Doing::Download(_)) => "Downloading",
+                Some(_) => "Starting Wi-Fi",
+                None => "Updating Wi-Fi",
+            };
+            fb.label(&BOLD, title, 2, 10, Left);
+            if doing != Some(Doing::Restart) {
+                fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
+            }
         }
     }
 }

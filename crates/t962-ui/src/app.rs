@@ -5,7 +5,7 @@ use crate::typing::Typing;
 use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
 use t962_link::{
-    self as link, Activity, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
+    self as link, Activity, Doing, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
     SLOTS, Status, ToOven, UNIT,
 };
 
@@ -115,6 +115,8 @@ pub const SAFE: i32 = 50;
 pub const CONFIRM_MS: u32 = 4000;
 /// A Wi-Fi board update that stops moving for this long has failed.
 const UPDATE_MS: u32 = 15_000;
+/// The same while the board restarts between two steps.
+const RESTART_MS: u32 = 90_000;
 
 pub struct App {
     pub version: link::Version,
@@ -173,6 +175,8 @@ pub struct App {
     pub rotate_asked: Option<u32>,
     /// Percent done, and whether it is the oven's own firmware.
     pub update: (u8, bool),
+    /// Where an update of several steps is: which one, of how many.
+    pub(crate) step: Option<(u8, u8, Doing)>,
     update_at: u32,
     update_len: u32,
     out: Deque<FromOven, 4>,
@@ -235,6 +239,7 @@ impl App {
             password_at: 0,
             rotate_asked: None,
             update: (0, false),
+            step: None,
             update_at: 0,
             update_len: 0,
             out: Deque::new(),
@@ -578,7 +583,10 @@ impl App {
         }
         match self.screen {
             Screen::Boot if self.now - self.entered > BOOT_MS => self.go(Screen::Home),
-            Screen::Update if self.now - self.update_at > UPDATE_MS => self.board_updated(),
+            Screen::Update if self.now - self.update_at > self.patience() => {
+                self.step = None;
+                self.board_updated(false)
+            }
             Screen::Run => {
                 self.run_ms += oven_ms;
                 let secs = self.run_curve().secs();
@@ -632,14 +640,30 @@ impl App {
             ) {
                 self.go(Screen::Wifi)
             } else {
-                self.board_updated()
+                self.board_updated(false)
             }
         }
     }
 
-    fn board_updated(&mut self) {
-        if self.screen == Screen::Update && !self.update.1 {
-            self.go(Screen::Home)
+    /// The board went away or came `back`. That ends its update, unless there is
+    /// another step.
+    fn board_updated(&mut self, back: bool) {
+        if self.screen != Screen::Update || self.update.1 {
+            return;
+        }
+        match self.step {
+            Some((step, steps, _)) if step < steps && !(back && steps == 2) => {
+                self.step = Some((2, steps, Doing::Restart))
+            }
+            Some(_) if !back => {}
+            _ => self.go(Screen::Home),
+        }
+    }
+
+    fn patience(&self) -> u32 {
+        match self.step {
+            Some((_, _, Doing::Restart)) => RESTART_MS,
+            _ => UPDATE_MS,
         }
     }
 
@@ -674,7 +698,7 @@ impl App {
             ToOven::Hello { version, .. } => {
                 self.board_version = version;
                 self.sync = 0;
-                self.board_updated()
+                self.board_updated(true)
             }
             ToOven::Net(n) => {
                 if n.state != self.net.state {
@@ -764,10 +788,24 @@ impl App {
             ToOven::News(n) => {
                 self.news = n;
                 if n == News::NotInstalled && self.screen == Screen::Update && !self.update.1 {
+                    self.step = None;
                     self.go(Screen::Firmware)
                 }
             }
+            // Comes along with every step, for older firmware.
+            ToOven::BoardUpdate(_) if self.screen == Screen::Update && self.step.is_some() => {}
+            ToOven::Step { step, steps, doing } => {
+                if !self.heating() && self.screen != Screen::Fault && !(self.screen == Screen::Update && self.update.1) {
+                    self.step = Some((step, steps, doing));
+                    self.update = (if let Doing::Download(p) = doing { p.min(100) } else { 0 }, false);
+                    self.update_at = self.now;
+                    if self.screen != Screen::Update {
+                        self.go(Screen::Update)
+                    }
+                }
+            }
             ToOven::BoardUpdate(p) => {
+                self.step = None;
                 if !self.heating() && self.screen != Screen::Fault {
                     self.update = (p.min(100), false);
                     self.update_at = self.now;
@@ -777,14 +815,18 @@ impl App {
                 }
             }
             ToOven::UpdateBegin(h) => {
-                if let Some(r) = self.busy() {
+                let next = self.screen == Screen::Update && !self.update.1 && self.step.is_some();
+                if let Some(r) = self.busy().filter(|_| !next) {
                     self.say(FromOven::Refused(r))
                 } else if h.check().is_err() {
                     self.say(FromOven::Refused(Refusal::BadImage))
                 } else {
+                    self.step = self.step.filter(|_| next).map(|(_, steps, _)| (steps, steps, Doing::Oven));
                     self.update = (0, true);
                     self.update_len = h.len;
-                    self.go(Screen::Update)
+                    if !next {
+                        self.go(Screen::Update)
+                    }
                 }
             }
             ToOven::UpdateChunk { at, data } => {
@@ -1144,6 +1186,56 @@ mod tests {
         }
         a.advance(2000, 2000, 240);
         assert_eq!(a.screen, Screen::Home);
+    }
+
+    #[test]
+    fn an_update_of_both_chips_never_leaves_its_screen() {
+        let mut a = online();
+        let step = |step, doing| ToOven::Step { step, steps: 3, doing };
+        let same = |a: &App, step, doing| {
+            assert_eq!((a.screen, a.step), (Screen::Update, Some((step, 3, doing))));
+        };
+        for p in [0, 50, 99] {
+            a.incoming(step(1, Doing::Download(p)));
+            a.incoming(ToOven::BoardUpdate(p));
+            same(&a, 1, Doing::Download(p));
+        }
+        a.board_alive(false);
+        same(&a, 2, Doing::Restart);
+        a.advance(60_000, 60_000, 240);
+        a.board_alive(true);
+        a.incoming(ToOven::Hello { protocol: 1, version: [9, 0, 0] });
+        a.incoming(ToOven::News(News::Unknown));
+        same(&a, 2, Doing::Restart);
+        a.incoming(step(2, Doing::Restart));
+        a.advance(80_000, 80_000, 240);
+        let begin = ToOven::UpdateBegin(link::image::Header::new([9, 0, 0], &[1; 1000]));
+        a.incoming(begin.clone());
+        same(&a, 3, Doing::Oven);
+        assert!(a.update.1 && !core::iter::from_fn(|| a.outgoing()).any(|m| matches!(m, FromOven::Refused(_))));
+
+        // With no more to come, it ends when the board is back.
+        let mut a = online();
+        a.incoming(ToOven::Step { step: 1, steps: 2, doing: Doing::Download(99) });
+        a.board_alive(false);
+        assert_eq!((a.screen, a.step), (Screen::Update, Some((2, 2, Doing::Restart))));
+        a.board_alive(true);
+        a.incoming(ToOven::Hello { protocol: 1, version: [9, 0, 0] });
+        assert_eq!(a.screen, Screen::Home);
+
+        // A board that never comes back doesn't lock the panel for good.
+        let mut a = online();
+        a.incoming(step(2, Doing::Restart));
+        a.advance(91_000, 91_000, 240);
+        assert_eq!((a.screen, a.step), (Screen::Home, None));
+        // One that failed says why.
+        a.incoming(step(2, Doing::Restart));
+        a.incoming(ToOven::News(News::NotInstalled));
+        assert_eq!((a.screen, a.step), (Screen::Firmware, None));
+        // Without steps, nothing may come in between.
+        a.incoming(ToOven::BoardUpdate(10));
+        a.incoming(begin);
+        assert!(!a.update.1);
     }
 
     #[test]

@@ -6,10 +6,13 @@ use crate::release::{Release, latest};
 use crate::{Change, Hub, Staging, VERSION};
 use alloc::{format, string::String};
 use serde::{Deserialize, Serialize};
-use t962_link::{Activity, News, ToOven, Version};
+use t962_link::{Activity, Doing, News, ToOven, Version};
 
 const DAY: u32 = 24 * 3600 * 1000;
 const HOUR: u32 = 3600 * 1000;
+/// The first oven firmware that shows an update as steps. Older ones refuse
+/// theirs while they show the board's.
+const STEPS_SINCE: Version = [0, 2, 5];
 
 /// Something for the caller to get from the internet.
 #[derive(Clone, PartialEq, Debug)]
@@ -54,6 +57,10 @@ pub struct Updates {
     next: u32,
     oven_next: bool,
     no_answer: bool,
+    /// How many steps a release takes, 0 for a file someone sent, and when the
+    /// oven last heard of it.
+    pub(crate) steps: u8,
+    told: u32,
 }
 
 impl Default for Updates {
@@ -70,6 +77,8 @@ impl Default for Updates {
             next: 60_000,
             oven_next: false,
             no_answer: false,
+            steps: 0,
+            told: 0,
         }
     }
 }
@@ -148,13 +157,22 @@ impl Hub {
         self.updates.problem = None;
         self.updates.work = Work::Downloading(0);
         self.updates.wanted = Some(Fetch::Install { release, board, oven });
-        self.board_update(0);
+        self.updates.steps = 1 + board as u8 + oven as u8;
+        self.tell_step(1, Doing::Download(0));
         Ok(())
     }
 
     /// Whether a release is on its way to the Wi-Fi board.
     pub fn busy_updating(&self) -> bool {
         matches!(self.updates.work, Work::Downloading(_) | Work::Proving)
+    }
+
+    fn tell_step(&mut self, step: u8, doing: Doing) {
+        self.updates.told = self.now;
+        let _ = self.link.send(ToOven::Step { step, steps: self.updates.steps, doing });
+        if let Doing::Download(p) = doing {
+            self.board_update(p)
+        }
     }
 
     pub fn to_fetch(&mut self) -> Option<Fetch> {
@@ -165,7 +183,7 @@ impl Hub {
         if self.updates.work != Work::Downloading(percent) {
             self.updates.work = Work::Downloading(percent);
             if percent.is_multiple_of(3) {
-                self.board_update(percent)
+                self.tell_step(1, Doing::Download(percent))
             }
         }
     }
@@ -185,6 +203,7 @@ impl Hub {
             self.end_trial()
         }
         self.updates.work = Work::None;
+        self.updates.steps = 0;
         self.updates.problem = Some(why);
         self.tell_news();
     }
@@ -198,7 +217,10 @@ impl Hub {
 
     pub(crate) fn check_trial(&mut self) {
         match self.updates.trial {
-            Some(t) if t.slot == self.updates.running => self.updates.work = Work::Proving,
+            Some(t) if t.slot == self.updates.running => {
+                self.updates.work = Work::Proving;
+                self.updates.steps = if t.oven { 3 } else { 0 }
+            }
             Some(_) => {
                 self.end_trial();
                 self.updated = Some(false);
@@ -230,7 +252,15 @@ impl Hub {
             self.updates.next = self.now.wrapping_add(HOUR);
             self.check_updates()
         }
-        if self.updates.oven_next && self.ready().is_ok() {
+        let restarted = self.updates.work == Work::Proving && self.updates.trial.is_some_and(|t| t.oven);
+        if restarted && self.now.wrapping_sub(self.updates.told) > 3000 {
+            self.tell_step(2, Doing::Restart)
+        }
+        // By the time the board has restarted, older firmware has left its update.
+        let willing = self.updates.steps == 3
+            || self.oven_version >= Some(STEPS_SINCE)
+            || self.status.activity != Activity::Updating;
+        if self.updates.oven_next && willing && self.unoccupied().is_ok() {
             self.updates.oven_next = false;
             if let Some(h) = staging.header()
                 && self.oven_version.is_some_and(|v| h.version > v)
@@ -244,7 +274,18 @@ impl Hub {
         let name = |[a, b, c]: Version| format!("{a}.{b}.{c}");
         let u = &self.updates;
         let step = |what: &str, version: Option<Version>, percent: Option<u8>| {
-            serde_json::json!({ "step": what, "version": version.map(name), "percent": percent })
+            let number = match what {
+                "download" => 1,
+                "board" => 2,
+                _ => u.steps,
+            };
+            serde_json::json!({
+                "step": what,
+                "number": (u.steps > 0).then_some(number),
+                "of": (u.steps > 0).then_some(u.steps),
+                "version": version.map(name),
+                "percent": percent,
+            })
         };
         let coming = u.latest.as_ref().map(|r| r.version);
         let installing = match (&self.oven_update, u.work) {

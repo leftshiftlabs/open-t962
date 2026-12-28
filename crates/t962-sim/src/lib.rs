@@ -4,7 +4,7 @@
 mod wasm;
 mod world;
 
-use t962_link::{Curve, Fault};
+use t962_link::{Curve, Doing, Fault, ToOven, image::Header};
 use t962_ui::{Key, Screen};
 pub use world::{World, request};
 
@@ -138,9 +138,11 @@ pub fn visit(name: &str) -> World {
             go(&mut w, &[F2], 0)
         }
         "Updating" => w.show_update(43),
+        "Downloading" => w.show_step(1, Doing::Download(43)),
+        "Starting Wi-Fi" => w.show_step(2, Doing::Restart),
         "Updating oven" => {
-            w.show_update(43);
-            w.app.update.1 = true
+            w.show_step(2, Doing::Restart);
+            w.app.incoming(ToOven::UpdateBegin(Header::new([9, 0, 0], &[0; 1000])))
         }
         "Firmware" | "Firmware offline" | "New firmware" | "Firmware not installed" => {
             if !matches!(name, "Firmware" | "Firmware offline") {
@@ -163,7 +165,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 44] = [
+pub const VIEWS: [&str; 46] = [
     "Boot",
     "Home",
     "Home offline",
@@ -203,6 +205,8 @@ pub const VIEWS: [&str; 44] = [
     "Password on",
     "Rotate",
     "Updating",
+    "Downloading",
+    "Starting Wi-Fi",
     "Updating oven",
     "Firmware",
     "Firmware offline",
