@@ -102,6 +102,8 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 - **Dots** moves single points, one every 10 seconds.
 - **Delete** asks first. The Wi-Fi board keeps its copy of the profile.
 
+The oven remembers which curve was picked last, and starts on it after a restart, an update or a power cut. Looking through the list without picking changes nothing.
+
 **The keyboard** has a highlight that F1, F2 and F3 move left, right and down, going around at the edges. S types what is under it, and F4 deletes. The last row switches to capitals, numbers and symbols, and has space, Back and Join or Save.
 
 **Menu** (F3 on the home screen) opens the settings.

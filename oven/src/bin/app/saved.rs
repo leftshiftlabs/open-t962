@@ -43,6 +43,8 @@ impl Saved {
                 app.settings[UNIT] = (rest.first() == Some(&1)) as i32;
                 (app.bake_temp, app.bake_secs) = (bake.0 as i32, bake.1 as i32);
                 app.slots = slots.map(|c| c.filter(Curve::valid));
+                // Records from before 0.2.6 have 0xFF here.
+                app.choose(rest.get(1).copied().unwrap_or(0xFF));
             }
         }
         best
@@ -57,7 +59,7 @@ impl Saved {
         let bytes = unsafe { &mut *record.as_mut_ptr().cast::<[u8; SIZE]>() };
         let bake = (app.bake_temp as u16, app.bake_secs as u16);
         let settings: [i16; SETTINGS] = core::array::from_fn(|i| app.settings[i] as i16);
-        let contents = ((settings, bake, &app.slots), app.fahrenheit());
+        let contents = ((settings, bake, &app.slots), app.fahrenheit(), app.chosen());
         if postcard::to_slice(&contents, &mut bytes[HEAD..]).is_err() {
             return;
         }

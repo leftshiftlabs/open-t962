@@ -385,6 +385,42 @@ fn settings_and_curves_survive_power_cuts() {
 }
 
 #[test]
+fn starts_on_the_curve_picked_last() {
+    let started = |r: &mut Rig| {
+        r.press(Key::S);
+        r.ms(500);
+        let run = r.ask("GET", "/api/v1/status", "").1["run"]["name"].clone();
+        r.press(Key::S);
+        r.press(Key::S);
+        run
+    };
+    let mut r = Rig::new();
+    r.ready();
+    assert_eq!(r.ask("PUT", "/api/v1/profiles/2/oven", "").0, 200);
+    r.until(1500, |r| r.hub.slots[0].is_some());
+    // The start-up picture takes the first key.
+    r.ms(6000);
+    // The line above the first is the last one, which is the profile.
+    for k in [Key::F2, Key::F2, Key::S] {
+        r.press(k)
+    }
+    r.ms(1500);
+    r.chip.power_cycle();
+    r.ms(8000);
+    assert_eq!(started(&mut r), "Leaded 63/37");
+
+    // Looking at another one without picking it changes nothing.
+    r.ms(1500);
+    for k in [Key::F2, Key::F3] {
+        r.press(k)
+    }
+    r.ms(1500);
+    r.chip.power_cycle();
+    r.ms(8000);
+    assert_eq!(started(&mut r), "Leaded 63/37");
+}
+
+#[test]
 fn updates_itself_without_letting_go_of_the_heater() {
     let mut r = Rig::new();
     r.ready();

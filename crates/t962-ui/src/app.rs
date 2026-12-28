@@ -281,6 +281,19 @@ impl App {
         }
     }
 
+    /// The curve that is chosen, to save it. Moving through the list changes nothing yet.
+    pub fn chosen(&self) -> u8 {
+        let open = self.screen == Screen::Pick || self.editing();
+        (if open { self.was } else { self.mark(self.sel) }) as u8
+    }
+
+    /// Goes back to a saved choice.
+    pub fn choose(&mut self, mark: u8) {
+        let mark = mark as usize;
+        self.sel = if mark < BUILTIN.len() + SLOTS { self.place(mark) } else { 0 };
+        self.sel_pos = self.sel as i32 * 256;
+    }
+
     /// Lines in the curve list.
     pub fn count(&self) -> usize {
         BUILTIN.len() + self.slots.iter().flatten().count()
@@ -1435,6 +1448,34 @@ mod tests {
         a.incoming(ToOven::Slot { slot: 0, curve: Some(curve("Zero", &[50, 100])) });
         a.key(Key::F1);
         assert_eq!((a.screen, a.name(a.sel)), (Screen::Home, "Three"));
+    }
+
+    #[test]
+    fn only_a_curve_that_was_picked_is_saved() {
+        let mut a = online();
+        a.incoming(ToOven::Slot { slot: 3, curve: Some(curve("Three", &[50, 100])) });
+        let before = a.chosen();
+        for k in [Key::F2, Key::F2] {
+            a.key(k)
+        }
+        assert_eq!((a.name(a.sel), a.chosen()), ("Three", before));
+        a.key(Key::F4);
+        assert_eq!((a.screen, a.chosen()), (Screen::Change, before));
+        a.key(Key::F1);
+        a.key(Key::S);
+        assert_eq!(a.screen, Screen::Home);
+        let saved = a.chosen();
+
+        let mut b = App::new();
+        b.slots = a.slots.clone();
+        b.choose(saved);
+        assert_eq!((b.name(b.sel), b.chosen()), ("Three", saved));
+        // Older records have 0xFF here, and a curve can be gone.
+        b.choose(0xFF);
+        assert_eq!(b.sel, 0);
+        b.slots[3] = None;
+        b.choose(saved);
+        assert_eq!(b.sel, 0);
     }
 
     fn write(a: &mut App, text: &str) {
