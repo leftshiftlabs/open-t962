@@ -124,6 +124,9 @@ const SCAN_MS: u32 = 12_000;
 const UPDATE_MS: u32 = 15_000;
 /// The same while the board restarts between two steps.
 const RESTART_MS: u32 = 90_000;
+/// The first board firmware that can repair the bootloader. Older ones never
+/// answer the request to replace it.
+const REPAIRS: link::Version = [0, 2, 8];
 /// How long the board may take to agree to a new bootloader.
 const AGREE_MS: u32 = 3000;
 
@@ -950,7 +953,10 @@ impl App {
     }
 
     pub(crate) fn offers_boot(&self) -> bool {
-        self.new_boot && self.online() && matches!(self.news, News::Current | News::Unknown)
+        self.new_boot
+            && self.board_version >= REPAIRS
+            && self.online()
+            && matches!(self.news, News::Current | News::Unknown)
     }
 
     pub(crate) fn awaits_boot(&self) -> bool {
@@ -1213,6 +1219,9 @@ mod tests {
         a.news = News::New([9, 0, 0]);
         assert_eq!(ask(&mut a), Some(FromOven::InstallUpdate));
         a.news = News::Current;
+        a.board_version = [0, 2, 6];
+        assert_eq!((ask(&mut a), a.screen), (None, Screen::Firmware), "this board would never answer");
+        a.board_version = REPAIRS;
         assert_eq!((ask(&mut a), a.screen), (None, Screen::Loading));
         a.incoming(ToOven::Replace);
         assert!(!a.boot_go, "nobody asked");
