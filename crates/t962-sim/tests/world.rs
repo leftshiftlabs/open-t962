@@ -788,3 +788,42 @@ fn one_key_on_the_panel_gets_back_on_wifi() {
     run(&mut w, 3000);
     assert_eq!((w.hub.net.state, w.app.screen), (NetState::Online, Screen::Firmware));
 }
+
+#[test]
+fn wifi_comes_back_by_itself_after_every_kind_of_restart() {
+    // Watches the panel until the board is online with the same network again.
+    let back = |w: &mut World| {
+        let mut online = false;
+        for _ in 0..200 {
+            run(w, 50);
+            let net = &w.app.net;
+            assert!(!w.app.board || !matches!(net.state, NetState::Off | NetState::Unset), "{net:?}");
+            online = w.app.board && net.state == NetState::Online && w.hub.online();
+        }
+        assert!(online && w.app.net.ssid == "Workshop");
+    };
+    let mut w = world();
+    w.restart_oven();
+    back(&mut w);
+    w.restart_board();
+    back(&mut w);
+    w.restart_board();
+    w.restart_oven();
+    back(&mut w);
+    assert_eq!(w.serve(&request("POST", "/api/v1/updates", &oven_file([0, 2, 0]))).status, 202);
+    until(&mut w, 60, "installed", |w| w.app.version == [0, 2, 0]);
+    back(&mut w);
+    // A lost message is made up for.
+    w.app.net.state = NetState::NotFound;
+    run(&mut w, 6000);
+    assert_eq!(w.app.net.state, NetState::Online);
+
+    // Switched off by hand, it stays off.
+    w.key(Key::F4);
+    w.key(Key::F1);
+    run(&mut w, 1000);
+    assert_eq!((w.app.screen, w.hub.net.state), (Screen::Wifi, NetState::Off));
+    w.restart_board();
+    run(&mut w, 8000);
+    assert_eq!((w.hub.net.state, w.app.net.state), (NetState::Off, NetState::Off));
+}

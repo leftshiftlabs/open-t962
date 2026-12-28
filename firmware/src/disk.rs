@@ -201,19 +201,26 @@ impl Disk {
 
     /// Reads every stored record, oldest first.
     pub fn load(&mut self, mut each: impl FnMut(&str, &[u8])) {
-        let mut buf = vec![0; SECTOR];
-        let ok = block_on(async {
-            let mut map = self.map();
-            let mut items = map.fetch_all_items(&mut buf).await?;
+        for tries in 1.. {
             let mut buf = vec![0; SECTOR];
-            while let Some((k, v)) = items.next::<&[u8]>(&mut buf).await? {
-                each(&k, v.get(1..).unwrap_or(&[]));
+            let ok = block_on(async {
+                let mut map = self.map();
+                let mut items = map.fetch_all_items(&mut buf).await?;
+                let mut buf = vec![0; SECTOR];
+                while let Some((k, v)) = items.next::<&[u8]>(&mut buf).await? {
+                    each(&k, v.get(1..).unwrap_or(&[]));
+                }
+                Ok(())
+            });
+            let Err(e) = ok else { return };
+            esp_println::println!("Stored records can't be read: {e:?}");
+            if tries == 3 {
+                // The Wi-Fi password is in there too, so only what is beyond repair goes.
+                if matches!(e, sequential_storage::Error::Corrupted { .. }) {
+                    let _ = block_on(self.map().erase_all());
+                }
+                return;
             }
-            Ok::<_, sequential_storage::Error<_>>(())
-        });
-        if let Err(e) = ok {
-            esp_println::println!("Stored records can't be read, starting empty: {e:?}");
-            let _ = block_on(self.map().erase_all());
         }
     }
 

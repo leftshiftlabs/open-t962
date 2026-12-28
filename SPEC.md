@@ -115,6 +115,8 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 When it can't get on the saved network, or the board stops answering, the home screen says **No Wi-Fi**. **Join** on the Wi-Fi and Firmware pages tries that network again at once, with the saved password. The board also tries by itself every 20 seconds.
 
+The network and its password are kept through updates, restarts and power cuts, and the board joins again by itself. Wi-Fi only stays off after someone turned it off.
+
 **Password mode** starts on, with a 12 character password made at first start. It can be turned off, and that choice is kept. **New** makes another and signs everyone out, after a second press to confirm. The QR code signs a phone in without typing.
 
 **Degrees**, in the menu, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.

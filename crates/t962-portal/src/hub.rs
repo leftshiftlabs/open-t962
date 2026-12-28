@@ -17,6 +17,8 @@ const KEEP: usize = 30;
 const SILENT: u32 = 60_000;
 /// How long the oven's screen is kept up to date after someone looked at it.
 const LOOK: u32 = 3000;
+/// How often the oven hears the state of the Wi-Fi even if it's the same.
+const NET_AGAIN: u32 = 5000;
 const LETTERS: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 /// A record to keep in flash, or to delete when `value` is `None`.
@@ -125,6 +127,7 @@ pub struct Hub {
     pub(crate) sessions: Vec<String>,
     wifi: Wifi,
     pub net: Net,
+    net_told: u32,
     pub found: Vec<Found>,
     found_sent: Option<usize>,
     pub(crate) changes: Vec<Change>,
@@ -172,6 +175,7 @@ impl Hub {
             sessions: Vec::new(),
             wifi: Wifi::default(),
             net: Net::default(),
+            net_told: 0,
             found: Vec::new(),
             found_sent: None,
             changes: Vec::new(),
@@ -247,6 +251,16 @@ impl Hub {
         }
         self.check_trial();
         self.connect();
+        // The radio takes a moment to say so itself.
+        self.net = Net {
+            state: match (self.wifi.on, self.wifi.ssid.is_empty()) {
+                (false, _) => NetState::Off,
+                (_, true) => NetState::Unset,
+                _ => NetState::Joining,
+            },
+            ssid: self.wifi.ssid.as_str().try_into().unwrap_or_default(),
+            ..Default::default()
+        };
         self.hello();
     }
 
@@ -400,6 +414,11 @@ impl Hub {
         }
         self.now = now;
         self.poll_updates(staging);
+        // Messages get lost when either side restarts at the wrong moment.
+        if now.wrapping_sub(self.net_told) > NET_AGAIN && self.oven_version.is_some() && self.link.room() > 6 {
+            self.net_told = now;
+            let _ = self.link.send(ToOven::Net(self.net.clone()));
+        }
         while let Some(i) = self.found_sent {
             if self.link.room() < 3 {
                 break;

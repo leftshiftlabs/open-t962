@@ -631,6 +631,8 @@ impl App {
         self.out.clear();
         self.scanning = false;
         self.sync = if alive { 0 } else { SYNCED };
+        // Until the board says otherwise. It gets back on its network by itself.
+        self.net.state = NetState::Joining;
         if !alive {
             self.net = Net::default();
             self.news = News::Unknown;
