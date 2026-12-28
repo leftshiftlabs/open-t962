@@ -5,6 +5,7 @@ mod wasm;
 mod world;
 
 use t962_link::{Curve, Doing, Fault, ToOven, image::Header};
+use t962_ui::app::SAFE;
 use t962_ui::{Key, Screen};
 pub use world::{World, request};
 
@@ -89,7 +90,12 @@ pub fn visit(name: &str) -> World {
         "Peak" => go(&mut w, &[S], 243_000),
         "Cooling" => go(&mut w, &[S], 325_000),
         "Done" => go(&mut w, &[S], 440_000),
-        "Safe" => go(&mut w, &[S], 1_000_000),
+        "Safe" => {
+            go(&mut w, &[S], 392_000);
+            while w.app.temp() > SAFE {
+                w.step(50, 1000)
+            }
+        }
         "Fault" => {
             go(&mut w, &[S], 60_000);
             w.app.raise(Fault::LeftSensor)

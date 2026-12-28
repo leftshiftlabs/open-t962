@@ -89,7 +89,8 @@ impl Heat {
             self.full = None;
             self.apart = 0;
             self.hot = 0;
-            self.cooling = temp > SAFE + if self.cooling { 0 } else { 20 };
+            // The walls are warmer and would heat it up again if the fan stopped right there.
+            self.cooling = temp > SAFE + if self.cooling { -30 } else { 20 };
             return Ok(Drive { heat: 0, fan: if self.cooling { 100 } else { 0 } });
         };
 
