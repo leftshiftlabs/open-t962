@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-use t962_link::{News, image::Header};
+use t962_link::{Net, NetState, News, image::Header};
 use t962_portal::{Body, Hub, OPENAPI, Request, Response};
 use t962_sim::{World, request};
 use t962_ui::{Fault, Key, Screen};
@@ -759,4 +759,15 @@ fn the_oven_knows_the_boards_version_after_either_restarts() {
     w.restart_oven();
     run(&mut w, 2000);
     assert_eq!(w.app.board_version, w.app.version);
+}
+
+#[test]
+fn one_key_on_the_panel_gets_back_on_wifi() {
+    let mut w = t962_sim::visit("Firmware");
+    // The router was off for a while.
+    w.hub.net_changed(Net { state: NetState::NotFound, ssid: "Workshop".try_into().unwrap(), ..Default::default() });
+    run(&mut w, 500);
+    w.key(Key::F1);
+    run(&mut w, 3000);
+    assert_eq!((w.hub.net.state, w.app.screen), (NetState::Online, Screen::Firmware));
 }

@@ -44,14 +44,14 @@ pub fn visit(name: &str) -> World {
     }
     settle(&mut w, 300);
     go(&mut w, &[S], 0);
-    if !name.starts_with("Wi-Fi") && name != "Settings" && name != "Firmware offline" {
+    if !name.starts_with("Wi-Fi") && name != "Settings" {
         go(&mut w, &[F4, F1], 0);
-        w.hub.join("Workshop", "correct horse");
+        w.hub.join(if name.ends_with("offline") { "Garage" } else { "Workshop" }, "correct horse");
         settle(&mut w, 2500);
         go(&mut w, &[S], 0);
     }
     match name {
-        "Home" => {}
+        "Home" | "Home offline" => {}
         "Curves" => go(&mut w, &[F2], 0),
         "Change a curve" | "Shape" | "Shape, longer soak" | "Dots" | "Name" | "Delete" => {
             go(&mut w, &[F2, F2, F4], 0);
@@ -118,6 +118,11 @@ pub fn visit(name: &str) -> World {
             w.hub.join("Workshop", "wrong password");
             settle(&mut w, 2500)
         }
+        "Wi-Fi not found" => {
+            go(&mut w, &[F4, F1], 0);
+            w.hub.join("Garage", "correct horse");
+            settle(&mut w, 2500)
+        }
         "Wi-Fi phone" => {
             go(&mut w, &[F4, F1, F3], 0);
             settle(&mut w, 800)
@@ -158,9 +163,10 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 42] = [
+pub const VIEWS: [&str; 44] = [
     "Boot",
     "Home",
+    "Home offline",
     "Curves",
     "Change a curve",
     "Shape",
@@ -189,6 +195,7 @@ pub const VIEWS: [&str; 42] = [
     "Wi-Fi ready to join",
     "Wi-Fi joining",
     "Wi-Fi wrong password",
+    "Wi-Fi not found",
     "Wi-Fi phone",
     "Online",
     "Open on phone",

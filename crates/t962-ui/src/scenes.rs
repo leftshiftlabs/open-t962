@@ -303,8 +303,18 @@ impl App {
             Left,
         );
         fb.label(&BOLD, self.name(self.sel), 127, 45, Right);
-        keys(fb, ["Bake", "Curve", "Menu", if self.board { " " } else { "" }], "Start");
-        if self.board {
+        keys(fb, ["Bake", "Curve", "Menu", if self.board || self.wifi_trouble() { " " } else { "" }], "Start");
+        if self.wifi_trouble() {
+            // Three digits leave no room for the words.
+            if self.temp_shown() < 100 {
+                fb.label(&SMALL, "No Wi-Fi", 84, 9, Center);
+            }
+            self.signal(fb, 85, 62);
+            if self.now / 500 % 4 != 0 {
+                fb.rect(94, 55, 2, 5, true);
+                fb.rect(94, 61, 2, 2, true)
+            }
+        } else if self.board {
             self.signal(fb, 88, 62)
         }
         if matches!(self.news, News::New(_)) {
@@ -578,7 +588,12 @@ impl App {
         fb.line(bx, y + 1, bx, y + 9, false);
         fb.line(bx - 5, y + 4, bx + 5, y + 4, false);
         fb.rect(0, 3, 84, 46, false);
+        let net = self.net.state;
         match self.news {
+            _ if !self.board => fb.label(&BOLD, "No Wi-Fi", 2, 13, Left),
+            _ if net == NetState::Off => fb.label(&BOLD, "Wi-Fi is off", 2, 13, Left),
+            _ if net == NetState::Joining => fb.label(&BOLD, "Joining Wi-Fi", 2, 13, Left),
+            _ if !self.online() => fb.label(&BOLD, "Not on Wi-Fi", 2, 13, Left),
             News::New(v) => fb.label(&BOLD, format_args!("{} is out", Dots(v)), 2, 13, Left),
             News::Checking => fb.label(&BOLD, "Checking", 2, 13, Left),
             News::Current => fb.label(&BOLD, "Up to date", 2, 13, Left),
@@ -592,25 +607,24 @@ impl App {
         } else {
             fb.label(&SMALL, "Wi-Fi board missing", 2, 36, Left);
         }
-        if self.news == News::NotInstalled {
-            fb.label(&SMALL, "The web page says why.", 2, 45, Left);
-        }
-        let offline = self.board && self.net.state != NetState::Online;
-        if offline {
-            let why = match self.net.state {
-                NetState::Off => "Wi-Fi is off",
-                NetState::Joining => "Joining Wi-Fi",
-                _ => "Not on Wi-Fi",
-            };
-            fb.rect(0, 38, 84, 11, false);
-            fb.label(&SMALL, why, 2, 46, Left);
-        }
-        let check = match () {
-            _ if self.can_check() => "Check",
-            _ if offline => "Wi-Fi",
+        let hint = match self.news {
+            _ if !self.board => "Check its power.",
+            _ if !self.online() => "Updates need Wi-Fi.",
+            News::NotInstalled => "The web page says why.",
             _ => "",
         };
-        keys(fb, [check, "", "", if new { "Install" } else { "" }], "Back");
+        fb.label(&SMALL, hint, 2, 45, Left);
+        let first = match net {
+            _ if self.can_check() => "Check",
+            _ if !self.board => "",
+            NetState::Off => "Turn on",
+            NetState::Unset => "Set up",
+            _ if self.can_rejoin() => "Join",
+            _ => "",
+        };
+        let third = if self.board && !self.online() && net != NetState::Unset { "Wi-Fi" } else { "" };
+        let last = if new && self.online() { "Install" } else { "" };
+        keys(fb, [first, "", third, last], "Back");
     }
 
     fn about(&self, fb: &mut Fb) {

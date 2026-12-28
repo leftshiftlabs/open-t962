@@ -162,7 +162,7 @@ pub struct App {
     pub net: Net,
     pub net_at: u32,
     /// Whether Wi-Fi was opened from the home screen, not the menu.
-    pub(crate) wifi_from_home: bool,
+    pub(crate) wifi_from: Screen,
     pub found: Vec<Found, 10>,
     pub scanning: bool,
     pub net_row: usize,
@@ -225,7 +225,7 @@ impl App {
                 setup_password: String::new(),
             },
             net_at: 0,
-            wifi_from_home: false,
+            wifi_from: Screen::Home,
             found: Vec::new(),
             scanning: false,
             net_row: 0,
@@ -478,10 +478,7 @@ impl App {
                 self.go(Pick)
             }
             (Home, F3) => self.go(Setup),
-            (Home, F4) if self.board => {
-                self.wifi_from_home = true;
-                self.go(Wifi)
-            }
+            (Home, F4) if self.board || self.wifi_trouble() => self.wifi_from(Home),
             // A second press of Back must not start the heater.
             (Home, S) if self.now.wrapping_sub(self.entered) < DISSOLVE_MS => {}
             (Home, S) => {
@@ -512,10 +509,7 @@ impl App {
             (Setup, F2) => self.row = (self.row + 1).min(SETUP_ROWS - 1),
             (Setup, F3) if self.row == 0 || self.row > SETTINGS.len() => {}
             (Setup, F3 | F4) => match self.row {
-                0 => {
-                    self.wifi_from_home = false;
-                    self.go(Wifi)
-                }
+                0 => self.wifi_from(Setup),
                 r if r == SETTINGS.len() + 1 => self.go(Firmware),
                 r if r > SETTINGS.len() => self.go(About),
                 r => {
@@ -532,12 +526,10 @@ impl App {
             (Pick, S) => self.go(Home),
             (About | Firmware, S) => self.go(Setup),
             (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
-            // Checking needs the internet, so show the way there.
-            (Firmware, F1) if self.board && self.net.state != NetState::Online => {
-                self.wifi_from_home = false;
-                self.go(Wifi)
-            }
-            (Firmware, F4) if matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
+            (Firmware, F1) if self.board && self.net.state == NetState::Unset => self.wifi_from(Firmware),
+            (Firmware, F1) if self.can_rejoin() => self.tell(FromOven::Wifi(true)),
+            (Firmware, F3) if self.board && !self.online() => self.wifi_from(Firmware),
+            (Firmware, F4) if self.online() && matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
             (Run | Baking, S) => self.stop(),
             (Done | Fault, S) => {
                 self.guest = None;
@@ -804,8 +796,32 @@ impl App {
         }
     }
 
+    fn wifi_from(&mut self, from: Screen) {
+        self.wifi_from = from;
+        self.go(Screen::Wifi)
+    }
+
+    pub(crate) fn online(&self) -> bool {
+        self.board && self.net.state == NetState::Online
+    }
+
+    /// There is a saved network to try again.
+    pub(crate) fn can_rejoin(&self) -> bool {
+        use NetState::*;
+        self.board && matches!(self.net.state, Off | NotFound | WrongPassword)
+    }
+
+    /// Wi-Fi should work and doesn't, or the board was there and has gone.
+    pub(crate) fn wifi_trouble(&self) -> bool {
+        use NetState::*;
+        match self.board {
+            true => matches!(self.net.state, NotFound | WrongPassword),
+            false => self.board_version != [0; 3],
+        }
+    }
+
     pub(crate) fn can_check(&self) -> bool {
-        self.board && self.net.state == NetState::Online && self.news != News::Checking
+        self.online() && self.news != News::Checking
     }
 
     fn busy(&self) -> Option<Refusal> {
@@ -1050,6 +1066,43 @@ mod tests {
         a.board_alive(true);
         while a.outgoing().is_some() {}
         a
+    }
+
+    #[test]
+    fn one_key_tries_the_saved_network_again() {
+        use Key::*;
+        let mut a = online();
+        let net = |state| ToOven::Net(Net { state, ssid: "Shed".try_into().unwrap(), ..Default::default() });
+        assert!(!a.wifi_trouble());
+        for state in [NetState::NotFound, NetState::WrongPassword] {
+            a.incoming(net(state));
+            assert!(a.wifi_trouble());
+            a.go(Screen::Firmware);
+            a.key(F1);
+            assert_eq!((a.screen, a.outgoing()), (Screen::Firmware, Some(FromOven::Wifi(true))));
+            a.key(F3);
+            a.key(F4);
+            assert_eq!((a.screen, a.outgoing()), (Screen::Wifi, Some(FromOven::Wifi(true))));
+            a.key(S);
+            assert_eq!(a.screen, Screen::Firmware);
+        }
+        a.incoming(net(NetState::Joining));
+        a.key(F1);
+        assert_eq!((a.screen, a.outgoing()), (Screen::Firmware, None));
+        a.incoming(net(NetState::Off));
+        a.key(F1);
+        assert_eq!((a.wifi_trouble(), a.outgoing()), (false, Some(FromOven::Wifi(true))));
+        a.incoming(net(NetState::Unset));
+        a.key(F1);
+        assert_eq!((a.screen, a.outgoing()), (Screen::Wifi, None));
+
+        // A board that was never there is nothing to warn about. One that left is.
+        a.board_alive(false);
+        assert!(!a.wifi_trouble());
+        a.board_version = [1, 0, 0];
+        a.go(Screen::Home);
+        a.key(F4);
+        assert!(a.wifi_trouble() && a.screen == Screen::Wifi);
     }
 
     #[test]
@@ -1411,11 +1464,9 @@ mod tests {
         assert_eq!(a.screen, Screen::Firmware);
         // Without Wi-Fi, the way to it is where Check would be.
         a.board = true;
-        a.key(Key::F1);
+        a.key(Key::F3);
         assert_eq!(a.screen, Screen::Wifi);
         a.key(Key::S);
-        assert_eq!(a.screen, Screen::Setup);
-        a.key(Key::F4);
         assert_eq!(a.screen, Screen::Firmware);
         a.key(Key::S);
         a.key(Key::F2);

@@ -37,7 +37,7 @@ impl App {
         use Screen::*;
         let on = self.net.state != NetState::Off;
         match (self.screen, k) {
-            (Wifi, S) => self.go(if self.wifi_from_home { Home } else { Setup }),
+            (Wifi, S) => self.go(self.wifi_from),
             (Wifi, _) if !self.board => {}
             (Wifi, F1) => self.tell(FromOven::Wifi(!on)),
             (Wifi, F2) if on => {
@@ -51,6 +51,7 @@ impl App {
                 self.go(Scan)
             }
             (Wifi, F4) if self.net.state == NetState::Online => self.go(Password),
+            (Wifi, F4) if on && self.can_rejoin() => self.tell(FromOven::Wifi(true)),
             (Scan, S) => {
                 if self.net.state != NetState::Online {
                     self.tell(FromOven::PhoneSetup(false))
@@ -206,7 +207,7 @@ impl App {
         };
         let (title, k): (&str, [&str; 4]) = match state {
             _ if !self.board => {
-                small(fb, "The Wi-Fi board", "isn't answering.");
+                small(fb, "The board is silent.", "Check its power.");
                 ("No Wi-Fi", ["", "", "", ""])
             }
             NetState::Off => {
@@ -223,12 +224,12 @@ impl App {
                 (&self.net.ssid, ["Off", "Scan", "Phone", ""])
             }
             NetState::WrongPassword => {
-                small(fb, "Wrong password.", "Scan again to retry.");
-                (&self.net.ssid, ["Off", "Scan", "Phone", ""])
+                small(fb, "Wrong password.", "Scan to change it.");
+                (&self.net.ssid, ["Off", "Scan", "Phone", "Join"])
             }
             NetState::NotFound => {
                 small(fb, "Out of range.", "Still trying.");
-                (&self.net.ssid, ["Off", "Scan", "Phone", ""])
+                (&self.net.ssid, ["Off", "Scan", "Phone", "Join"])
             }
             NetState::Online => {
                 fb.label(&BOLD, Ip(self.net.ip), 2, 27, Left);
