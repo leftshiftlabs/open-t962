@@ -66,6 +66,13 @@ pub fn on_trial(now: &Records, running: u32) -> Option<(usize, [u8; RECORD])> {
     Some((i, record(word(&now[i], 0), VALID)))
 }
 
+/// Gives up on the running slot, so the bootloader starts the other one. If the
+/// power fails while this is written, it starts the other one too.
+pub fn go_back(now: &Records, running: u32) -> Option<(usize, [u8; RECORD])> {
+    let i = now.iter().position(|r| count(r).is_some_and(|n| slot(n) == running))?;
+    Some((i, record(word(&now[i], 0), ABORTED)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +110,30 @@ mod tests {
     #[test]
     fn records_match_what_the_bootloader_expects() {
         assert_eq!(word(&record(1, VALID), 28), 0x4743_989a);
+    }
+
+    #[test]
+    fn a_slot_can_give_up_after_it_was_kept() {
+        let mut r = [EMPTY; 2];
+        let mut running = start(&mut r);
+        for back in [true, false, true, true, false, false, true] {
+            update(&mut r, running);
+            let new = start(&mut r);
+            let (i, valid) = on_trial(&r, new).expect("on trial");
+            r[i] = valid;
+            assert_eq!(start(&mut r), new);
+            if back {
+                let (i, gone) = go_back(&r, new).expect("a record");
+                let mut cut = r;
+                cut[i] = EMPTY;
+                assert_eq!(start(&mut cut), running);
+                r[i] = gone;
+                assert_eq!(start(&mut r), running);
+                assert_eq!(on_trial(&r, running), None, "the old one needs no trial");
+            } else {
+                running = new
+            }
+        }
     }
 
     #[test]

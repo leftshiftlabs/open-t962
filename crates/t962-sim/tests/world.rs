@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use t962_link::{Net, NetState, News, image::Header};
-use t962_portal::{Body, Hub, OPENAPI, Request, Response};
+use t962_portal::{Body, DIPPED, Hub, OPENAPI, Request, Response};
 use t962_sim::{World, request};
 use t962_ui::{Fault, Key, Screen};
 
@@ -905,4 +905,33 @@ fn a_hot_oven_says_when_it_will_be_cool() {
     assert!(said[40] > said[120] && said[120] > said[200]);
     w.step(6000, 6000);
     assert!(get(&mut w, "/status")["coolIn"].is_null());
+}
+
+#[test]
+fn weak_power_does_not_end_a_trial_but_anything_else_does() {
+    let start = |record: &[u8], why: &str| {
+        let mut h = Hub::new(|| 7);
+        h.load("trial", record);
+        h.updates.running = 1;
+        h.reset = why.into();
+        assert!(h.on_trial());
+        let fine = h.may_go_on();
+        (fine, h.changes().pop().unwrap().value.unwrap())
+    };
+    // As 0.2.6 wrote it.
+    let first = br#"{"slot":1,"oven":false}"#.to_vec();
+    for why in ["restarted itself", "panic at main.rs:1", "CoreMwdt1"] {
+        assert!(!start(&first, why).0, "{why}");
+    }
+    let mut record = first;
+    let mut lasted = 0;
+    while let (true, r) = start(&record, if lasted % 2 == 0 { DIPPED } else { "power" }) {
+        record = r;
+        lasted += 1;
+    }
+    assert_eq!(lasted, 10, "it may still be the new firmware's fault");
+
+    let mut h = Hub::new(|| 7);
+    h.load("trial", br#"{"slot":1,"oven":false}"#);
+    assert!(!h.on_trial(), "the old firmware is back");
 }

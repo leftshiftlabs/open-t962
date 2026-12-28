@@ -40,7 +40,13 @@ pub(crate) struct Trial {
     slot: u32,
     /// The oven's file is waiting in flash, to go across after this.
     oven: bool,
+    /// How often the power failed since.
+    #[serde(default)]
+    dips: u8,
 }
+
+/// Power that fails this often may be the new firmware's doing.
+const DIPS: u8 = 10;
 
 pub struct Updates {
     /// Check once a day. Nothing is installed without being asked for.
@@ -211,8 +217,23 @@ impl Hub {
     /// The board is about to restart into the other slot.
     pub fn start_trial(&mut self, oven: bool) {
         self.updates.work = Work::Proving;
-        let t = Trial { slot: 1 - self.updates.running, oven };
+        let t = Trial { slot: 1 - self.updates.running, oven, dips: 0 };
         self.changes.push(Change { key: "trial".into(), value: serde_json::to_vec(&t).ok() });
+    }
+
+    /// Whether this firmware still has to prove itself.
+    pub fn on_trial(&self) -> bool {
+        self.updates.trial.is_some_and(|t| t.slot == self.updates.running)
+    }
+
+    /// Whether firmware that restarted while on trial gets to carry on. Weak
+    /// power says nothing about the firmware, and anything else does.
+    pub fn may_go_on(&mut self) -> bool {
+        let Some(t) = &mut self.updates.trial else { return true };
+        t.dips = t.dips.saturating_add(1);
+        let fine = self.reset.starts_with("power") && t.dips <= DIPS;
+        self.changes.push(Change { key: "trial".into(), value: serde_json::to_vec(t).ok() });
+        fine
     }
 
     pub(crate) fn check_trial(&mut self) {

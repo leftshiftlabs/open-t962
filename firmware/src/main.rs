@@ -39,7 +39,7 @@ use esp_hal::{
 };
 use esp_println::println;
 use static_cell::StaticCell;
-use t962_portal::{Hub, NetCommand};
+use t962_portal::{DIPPED, Hub, NetCommand};
 
 use disk::{Disk, Staged};
 
@@ -57,7 +57,7 @@ pub struct Board {
 }
 
 /// New firmware has to run this long and be on Wi-Fi before it is kept. Until
-/// then any restart, whatever the reason, makes the bootloader go back.
+/// then any restart makes it go back, unless the power failed.
 const PROVEN: Instant = Instant::from_secs(30);
 const GIVE_UP: Instant = Instant::from_secs(180);
 
@@ -102,7 +102,7 @@ fn why() -> String {
     match (esp_hal::system::reset_reason(), text) {
         (Some(ChipPowerOn), _) => "power".into(),
         (_, Some(t)) if was[0] == PANICKED => format!("panic at {t}"),
-        (Some(SysBrownOut | CorePwrGlitch), _) => "power dipped".into(),
+        (Some(SysBrownOut | CorePwrGlitch), _) => DIPPED.into(),
         (Some(CoreSw | CpuSw), _) => "restarted itself".into(),
         (Some(r), _) => format!("{r:?}"),
         (None, _) => "unknown".into(),
@@ -138,7 +138,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::_160MHz));
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::_80MHz));
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
     esp_alloc::heap_allocator!(size: 160 * 1024);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
@@ -157,6 +157,22 @@ async fn main(spawner: Spawner) {
     disk.load(|k, v| hub.load(k, v));
     hub.updates.running = disk.running;
     hub.reset = why();
+    if on_trial && hub.on_trial() {
+        // The bootloader goes back after any restart. From here on this firmware
+        // decides instead, so that weak power can't undo an update.
+        disk.confirm();
+    } else if hub.on_trial() {
+        on_trial = true;
+        let fine = hub.may_go_on();
+        for c in hub.changes() {
+            disk.save(c)
+        }
+        if !fine {
+            println!("The new firmware doesn't work, going back to the old one");
+            disk.go_back();
+            esp_hal::system::software_reset()
+        }
+    }
     hub.start();
     drop(entropy);
 
@@ -214,6 +230,7 @@ async fn main(spawner: Spawner) {
                 println!("The new firmware works, keeping it")
             } else if Instant::now() > GIVE_UP && !board.hub.borrow().heating() {
                 println!("The new firmware can't get on Wi-Fi, going back to the old one");
+                board.disk.borrow_mut().go_back();
                 esp_hal::system::software_reset()
             }
         }

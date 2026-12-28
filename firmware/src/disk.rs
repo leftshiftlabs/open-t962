@@ -165,6 +165,15 @@ impl Disk {
         self.records().is_ok_and(|r| slots::on_trial(&r, self.running).is_some())
     }
 
+    /// Has the bootloader start the other slot from now on.
+    pub fn go_back(&mut self) {
+        if let Ok(now) = self.records()
+            && let Some((i, r)) = slots::go_back(&now, self.running)
+        {
+            let _ = self.write_record(i, &r);
+        }
+    }
+
     /// This firmware works.
     pub fn confirm(&mut self) {
         if let Ok(now) = self.records()

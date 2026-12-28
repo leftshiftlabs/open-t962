@@ -134,6 +134,9 @@ fn read_run(value: &[u8]) -> Option<Run> {
     }
 }
 
+/// `reset` after the supply voltage dropped.
+pub const DIPPED: &str = "power dipped";
+
 /// The oven's screen, while someone looks at it.
 #[derive(Default)]
 pub(crate) struct Screen {

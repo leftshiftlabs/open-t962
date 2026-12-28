@@ -32,7 +32,7 @@ A run continues if the Wi-Fi board crashes or the network drops. The oven works 
 
 GPIO41 and GPIO42 must be **open-drain, active low, never driven high**. The ESP32 has 16 MB of flash. See [docs/wiring.html](docs/wiring.html). (Measured)
 
-Power the board from its own USB charger. On one oven, a board that ran from the oven's 5 V supply kept restarting. To take less, the radio dozes between messages unless someone is watching the oven's screen or an update is coming in, sends at 11 dBm while the router is near and 15 dBm when it isn't, and the processor runs at 160 MHz. By its data sheet, the chip takes 88 mA just to listen and up to 340 mA to send at full power.
+Power the board from its own USB charger. On one oven, a board that ran from the oven's 5 V supply kept restarting. To take less, the radio dozes between messages unless someone is watching the oven's screen or an update is coming in, sends at 11 dBm while the router is near and 15 dBm when it isn't, and the processor runs at 80 MHz. After its power has dipped, the radio dozes the whole time. By its data sheet, the chip takes 88 mA just to listen and up to 340 mA to send at full power.
 
 ### Oven chip pins
 
@@ -205,7 +205,7 @@ The board has two app slots. An update goes to the spare one, so the working fir
 | Hangs later | The app's 15 second watchdog restarts it | Back in 33 s |
 | Can't get on the Wi-Fi in 3 minutes | It gives up and restarts | Back in 185 s |
 
-Any restart during the trial makes the bootloader go back, so this works even if the new firmware never runs a line of its own code. That needs a bootloader with rollback and a watchdog turned on, so the project builds its own from ESP-IDF 5.5.1, in `firmware/bootloader`. Updates never rewrite the bootloader. If the board can't tell which slot it is running from, it refuses updates.
+Until the new firmware has started, any restart makes the bootloader go back, so this works even if it never runs a line of its own code. As soon as it starts, it takes over that decision. After a crash, a hang or a restart of its own, it goes back to the old firmware. After a power failure it carries on with the trial, up to 10 times, because weak power says nothing about the firmware. (Measured: on an oven whose supply kept dipping, 0.2.9 never lasted its 30 seconds. The rule itself has only been tested in software.) That needs a bootloader with rollback and a watchdog turned on, so the project builds its own from ESP-IDF 5.5.1, in `firmware/bootloader`. Updates never rewrite the bootloader. If the board can't tell which slot it is running from, it refuses updates.
 
 ### The oven chip
 

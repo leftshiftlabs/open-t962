@@ -13,7 +13,7 @@ use esp_radio::wifi::{
     WifiController, ap::AccessPointConfig, scan::ScanConfig, sta::StationConfig,
 };
 use t962_link::{Found, Net, NetState};
-use t962_portal::NetCommand;
+use t962_portal::{DIPPED, NetCommand};
 
 use crate::{Board, net::SETUP_IP, now};
 
@@ -235,8 +235,12 @@ async fn stay(
     let mut last = None;
     let mut awake = None;
     loop {
-        // Listening all the time takes more than everything else on the board.
-        let hurry = board.updating.get() || board.hub.borrow().in_a_hurry();
+        // Listening all the time takes more than everything else on the board, and
+        // could be what the power couldn't take.
+        let hurry = {
+            let hub = board.hub.borrow();
+            hub.reset != DIPPED && (board.updating.get() || hub.in_a_hurry())
+        };
         if awake != Some(hurry) {
             awake = Some(hurry);
             let _ = radio.set_power_saving(if hurry { PowerSaveMode::None } else { PowerSaveMode::Minimum });

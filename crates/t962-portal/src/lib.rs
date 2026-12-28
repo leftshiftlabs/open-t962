@@ -21,7 +21,7 @@ mod zone;
 pub use api::{Asset, Body, List, Request, Response};
 pub use export::{Export, Post, Reply};
 pub use head::Head;
-pub use hub::{Change, Hub, NetCommand, Staging};
+pub use hub::{Change, DIPPED, Hub, NetCommand, Staging};
 pub use profile::*;
 pub use repair::{BOOT, ROM_BAUD, Wires, repair};
 pub use updates::{Fetch, Updates};
