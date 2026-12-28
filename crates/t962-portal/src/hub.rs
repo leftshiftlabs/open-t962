@@ -3,7 +3,7 @@ use alloc::{format, string::String, vec, vec::Vec};
 use serde::{Deserialize, Serialize};
 use t962_link::{image::Header, mirror};
 use t962_link::{
-    Activity, CHUNK, Curve, End, Found, FromOven, Link, Net, NetState, PROTOCOL, PasswordKey,
+    Activity, CHUNK, Cooldown, Curve, End, Found, FromOven, Link, Net, NetState, PROTOCOL, PasswordKey,
     Refusal, SETTINGS, SLOTS, Status, ToOven, Version,
 };
 
@@ -160,6 +160,9 @@ pub struct Hub {
     pub zone: Option<String>,
     was_alive: bool,
     pub(crate) mend: Mend,
+    pub(crate) cooldown: Cooldown,
+    /// When the last status came.
+    told: u32,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
     /// Heat and fan added up since the last sample, and how many times.
@@ -209,6 +212,8 @@ impl Hub {
             zone: None,
             was_alive: false,
             mend: Mend::default(),
+            cooldown: Cooldown::new(),
+            told: 0,
             heated: 0,
             power: [0; 3],
             screen: Screen::default(),
@@ -496,6 +501,7 @@ impl Hub {
         if self.was_alive && !alive {
             self.oven_version = None;
             self.status = Status::default();
+            self.cooldown = Cooldown::new();
             self.mend.next = now;
             (self.screen.pages, self.screen.since) = (0, now);
         }
@@ -509,6 +515,11 @@ impl Hub {
     /// Then run [`crate::repair`] and say how it went with [`Hub::repaired`].
     pub fn needs_repair(&self) -> bool {
         self.mend.open && !self.link.alive() && self.now.wrapping_sub(self.mend.next) as i32 >= 0
+    }
+
+    /// Seconds until a hot oven is cool enough to touch, once that can be told.
+    pub fn cool_in(&self) -> Option<u16> {
+        self.cooldown.left()
     }
 
     pub fn repaired(&mut self, now: u32, how: Result<(), &'static str>) {
@@ -578,6 +589,12 @@ impl Hub {
                 }
                 self.mended();
                 self.status = s;
+                if s.activity == Activity::Cooling {
+                    self.cooldown.add(self.now.wrapping_sub(self.told), s.temp10 as i32)
+                } else {
+                    self.cooldown = Cooldown::new()
+                }
+                self.told = self.now;
                 if self.heating() || self.current.is_none() {
                     self.heated = self.now;
                 } else if self.now.wrapping_sub(self.heated) > 2000 {

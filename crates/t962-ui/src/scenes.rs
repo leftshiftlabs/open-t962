@@ -25,6 +25,17 @@ pub(crate) fn rise(temp: i32, h: i32) -> i32 {
     ((temp - 20) * h / 230).clamp(0, h + 8)
 }
 
+/// Whole minutes, such as "4 min".
+pub(crate) struct Minutes(pub u16);
+impl Display for Minutes {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self.0 {
+            0..60 => write!(f, "1 min"),
+            s => write!(f, "{} min", (s + 30) / 60),
+        }
+    }
+}
+
 /// Curve heights across `w` columns starting at `x0`. Columns outside are -1.
 pub(crate) fn ridge(c: Curve, x0: i32, w: i32, h: i32) -> Ridge {
     let mut r = [-1; 128];
@@ -651,7 +662,10 @@ impl App {
             None => ("New loading screen", "Takes two seconds", "Install"),
         };
         fb.label(&BOLD, title, 2, 10, Left);
-        fb.label(&SMALL, hint, 2, 21, Left);
+        match self.cooldown.left() {
+            Some(s) if self.boot_asked.is_none() => fb.label(&SMALL, format_args!("Cool enough in {}", Minutes(s)), 2, 21, Left),
+            _ => fb.label(&SMALL, hint, 2, 21, Left),
+        };
         keys(fb, ["", "", "", last], "Back");
     }
 
@@ -817,6 +831,8 @@ impl App {
         );
         if safe {
             fb.label(&SMALL, "Take your board", 2, 59, Left)
+        } else if let Some(s) = self.cooldown.left() {
+            fb.label(&SMALL, format_args!("{}{} in {}", self.shown(SAFE), self.letter(), Minutes(s)), 2, 59, Left)
         } else {
             fb.label(&SMALL, format_args!("Wait for {}{}", self.shown(SAFE), self.letter()), 2, 59, Left)
         };

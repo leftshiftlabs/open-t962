@@ -277,6 +277,8 @@ At full heat a T-962 climbs 1.0 to 1.7 °C a second, less as it gets hotter. A c
 
 A fault clears only with S on the oven. All of these are tested in the emulator (section 10). **None has been tried with the real heater yet**, and the numbers are starting points to tune against logged runs. Software can't switch off a heater relay that has failed closed, so don't leave the oven running unattended.
 
+After a run the panel and the web page say how long it is until 50 °C, from how fast the oven cooled in the last 40 seconds. Warm walls slow it down, so it is taken to cool towards 40 °C. On a recorded cooldown from 110 °C, which took 5.5 minutes, the estimate was off by 25 seconds at most. (Measured on hardware, estimate checked against the recording)
+
 ## 10. Code
 
 | Path | What | State |

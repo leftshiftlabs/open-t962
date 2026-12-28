@@ -850,3 +850,24 @@ fn switching_wifi_shows_at_once_and_survives_a_restart() {
         assert_eq!((w.app.net.state == NetState::Online, w.hub.online()), (on, on));
     }
 }
+
+#[test]
+fn a_hot_oven_says_when_it_will_be_cool() {
+    let mut w = world();
+    call(&mut w, "POST", "/start", json!({"profile": 1}));
+    run(&mut w, 1000);
+    assert!(w.app.heating() && get(&mut w, "/status")["coolIn"].is_null());
+    while w.app.heating() {
+        w.step(1000, 1000)
+    }
+    let mut said = Vec::new();
+    while w.app.temp() > 50 {
+        w.step(1000, 1000);
+        said.push(get(&mut w, "/status")["coolIn"].as_i64());
+        assert!(said.len() < 3000);
+    }
+    assert!(said[..28].iter().all(Option::is_none) && said[40..said.len() - 10].iter().all(Option::is_some));
+    assert!(said[40] > said[120] && said[120] > said[200]);
+    w.step(6000, 6000);
+    assert!(get(&mut w, "/status")["coolIn"].is_null());
+}

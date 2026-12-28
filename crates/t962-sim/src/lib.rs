@@ -88,8 +88,8 @@ pub fn visit(name: &str) -> World {
         "Climb" => go(&mut w, &[S], 180_000),
         "Peak" => go(&mut w, &[S], 243_000),
         "Cooling" => go(&mut w, &[S], 325_000),
-        "Done" => go(&mut w, &[S], 392_000),
-        "Safe" => go(&mut w, &[S], 900_000),
+        "Done" => go(&mut w, &[S], 440_000),
+        "Safe" => go(&mut w, &[S], 1_000_000),
         "Fault" => {
             go(&mut w, &[S], 60_000);
             w.app.raise(Fault::LeftSensor)

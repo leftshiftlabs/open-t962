@@ -3,11 +3,13 @@
 //! wires, and how it gets there intact.
 
 pub mod climb;
+mod cooldown;
 pub mod image;
 pub mod mirror;
 mod msg;
 mod wire;
 
+pub use cooldown::{Cooldown, SAFE10};
 pub use heapless::{self, String, Vec};
 pub use mirror::Mirror;
 pub use msg::*;

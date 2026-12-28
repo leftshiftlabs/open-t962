@@ -820,6 +820,7 @@ impl Hub {
             "temp": tenth(s.temp10),
             "sensors": [tenth(s.left10), tenth(s.right10)],
             "aim": s.aim,
+            "coolIn": self.cool_in(),
             "fahrenheit": self.fahrenheit,
             "zone": self.zone,
             "elapsed": s.elapsed,

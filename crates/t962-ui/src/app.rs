@@ -5,7 +5,7 @@ use crate::typing::Typing;
 use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
 use t962_link::{
-    self as link, Activity, Doing, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
+    self as link, Activity, Cooldown, Doing, End, Fault, Found, FromOven, Net, NetState, News, PasswordKey, Refusal,
     SLOTS, Status, ToOven, UNIT,
 };
 
@@ -113,7 +113,7 @@ pub const BAKE_MIN: i32 = 30;
 pub const BAKE_MAX: i32 = 300;
 const DISSOLVE_MS: u32 = 320;
 const BOOT_MS: u32 = 3200;
-pub const SAFE: i32 = 50;
+pub const SAFE: i32 = link::SAFE10 / 10;
 pub const CONFIRM_MS: u32 = 4000;
 /// How long the panel keeps asking for Wi-Fi to go on or off, and how often.
 const WISH_MS: u32 = 15_000;
@@ -135,6 +135,7 @@ pub struct App {
     pub entered: u32,
     /// Oven temperature in tenths of a degree.
     pub temp10: i32,
+    pub(crate) cooldown: Cooldown,
     pub fault: Fault,
     pub sel: usize,
     /// `sel` and `row` eased towards their targets, in 1/256 steps.
@@ -213,6 +214,7 @@ impl App {
             now: 0,
             entered: 0,
             temp10: 240,
+            cooldown: Cooldown::new(),
             fault: Fault::LeftSensor,
             sel: 0,
             sel_pos: 0,
@@ -613,6 +615,11 @@ impl App {
     pub fn advance(&mut self, ui_ms: u32, oven_ms: u32, temp10: i32) {
         self.now = self.now.wrapping_add(ui_ms);
         self.temp10 = temp10;
+        if self.heating() {
+            self.cooldown = Cooldown::new()
+        } else {
+            self.cooldown.add(oven_ms, temp10)
+        }
         self.sel_pos = ease_ring(
             self.sel_pos,
             self.sel as i32 * 256,
