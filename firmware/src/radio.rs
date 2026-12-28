@@ -20,6 +20,9 @@ use crate::{Board, net::SETUP_IP};
 /// 15 dBm, in quarters. At full power many small ESP32-S3 boards can hear the
 /// router well but garble what they send, and never get to join.
 const POWER: i8 = 60;
+/// 11 dBm, for when the router is near. The board may run off the oven's own
+/// supply, which has little to spare, and sending takes the most.
+const QUIET: i8 = 44;
 
 fn net(state: NetState, ssid: &str) -> Net {
     Net {
@@ -63,8 +66,7 @@ pub async fn run(board: &'static Board, mut device: WIFI<'static>, home: Stack<'
                 continue;
             }
         };
-        // The oven is on the mains, and a dozing radio is slow to answer.
-        let _ = radio.set_power_saving(PowerSaveMode::None);
+        let _ = radio.set_power_saving(PowerSaveMode::Minimum);
         while next != NetCommand::Off {
             next = match next {
                 NetCommand::Join { ssid, password } => {
@@ -160,12 +162,13 @@ async fn join(
     };
     let mut fails = 0;
     loop {
+        let power = if fails % 2 == 0 { QUIET } else { POWER };
         if fails == 0 {
             tell(board, net(NetState::Joining, ssid));
         }
         let ready = radio
             .set_config(&Config::Station(station.clone()))
-            .and_then(|()| radio.set_max_tx_power(POWER));
+            .and_then(|()| radio.set_max_tx_power(power));
         let connect = async {
             ready?;
             with_timeout(Duration::from_secs(20), radio.connect_async())
@@ -191,7 +194,7 @@ async fn join(
             scan(board, radio).await
         }
         let state = match result {
-            Ok(_) => match stay(board, radio, home, ssid).await {
+            Ok(_) => match stay(board, radio, home, ssid, power).await {
                 Some(c) => return c,
                 None => {
                     fails = 0;
@@ -230,9 +233,26 @@ async fn stay(
     radio: &mut WifiController<'_>,
     home: Stack<'static>,
     ssid: &str,
+    mut power: i8,
 ) -> Option<NetCommand> {
     let mut last = None;
+    let mut awake = None;
     loop {
+        // Listening all the time takes more than everything else on the board.
+        let hurry = board.updating.get() || board.hub.borrow().in_a_hurry();
+        if awake != Some(hurry) {
+            awake = Some(hurry);
+            let _ = radio.set_power_saving(if hurry { PowerSaveMode::None } else { PowerSaveMode::Minimum });
+        }
+        let enough = match radio.rssi().unwrap_or(-90) {
+            -60.. => QUIET,
+            ..-68 => POWER,
+            _ => power,
+        };
+        if enough != power {
+            power = enough;
+            let _ = radio.set_max_tx_power(power);
+        }
         if let Some(c) = home.config_v4() {
             let n = Net {
                 ip: c.address.address().octets(),
@@ -244,7 +264,7 @@ async fn stay(
                 tell(board, n)
             }
         }
-        let tick = Timer::after_millis(if last.is_some() { 5000 } else { 200 });
+        let tick = Timer::after_millis(if last.is_some() { 1000 } else { 200 });
         match select3(radio.wait_for_disconnect_async(), board.radio.receive(), tick).await {
             Either3::First(_) => return None,
             Either3::Second(NetCommand::Scan) => scan(board, radio).await,

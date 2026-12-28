@@ -57,6 +57,8 @@ Connect the ESP32 to the 5-pin ISP header on the oven's controller board.
 
 <img src="docs/images/wiring.png" width="640" alt="Wiring: ISP to GPIO42 with a 4.7k resistor to ground, RESET to GPIO41, TX to GPIO1, RX to GPIO2, GND to GND">
 
+Power the Wi-Fi board from its own USB charger. The oven's 5 V supply may not have enough to spare.
+
 ### 2. Set up the ESP32
 
 Plug it into your computer and run:

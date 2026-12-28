@@ -575,6 +575,11 @@ impl Hub {
 
     /// Someone looks at the oven's screen. Gives it once all of it has arrived,
     /// and how long that has taken so far if it hasn't.
+    /// Whether someone would notice a radio that dozes between messages.
+    pub fn in_a_hurry(&self) -> bool {
+        self.screen.looked.is_some_and(|t| self.now.wrapping_sub(t) < LOOK) || self.busy_updating()
+    }
+
     pub(crate) fn look(&mut self) -> Result<&[u8], u32> {
         let s = &mut self.screen;
         if s.looked.is_none() {

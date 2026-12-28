@@ -136,7 +136,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::_160MHz));
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
     esp_alloc::heap_allocator!(size: 160 * 1024);
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
