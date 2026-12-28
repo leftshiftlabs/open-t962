@@ -630,14 +630,15 @@ async function setup(w) {
   $("join").onsubmit = attempt(async e => { const f = new FormData(e.target); const { joining } = await api("POST", "/wifi/join", { ssid: f.get("ssid"), password: f.get("password") }); main.innerHTML = `<div class="gate"><h1>Joining ${esc(joining)}</h1><p>Look at the oven. It shows its address when it's connected. Put your phone back on ${esc(joining)}, then open that address.</p></div>` });
 }
 
-let tickPage = null;
+let tickPage = null, missed = 0;
 async function poll() {
   clearTimeout(polling);
   try {
     status = await api("GET", "/status");
     if (status.fahrenheit != null && status.fahrenheit !== F) { F = status.fahrenheit; store.set("fahrenheit", F); if (view && !$("gate")) setTimeout(route) }
+    missed = 0;
     run = status.run ? await api("GET", "/runs/current").catch(() => run) : null;
-  } catch (x) { status = { online: false, activity: "offline" } }
+  } catch (x) { if (++missed > 1) status = { online: false, activity: "offline" } }
   tickPage?.();
   if (!$("gate")) polling = setTimeout(poll, 1000);
 }

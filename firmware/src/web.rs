@@ -38,6 +38,9 @@ pub async fn serve(board: &'static Board, stack: Stack<'static>, phone: bool) {
         let restart = talk(board, &mut socket, phone).await == Some(true);
         socket.close();
         let _ = with_timeout(Duration::from_secs(2), socket.flush()).await;
+        // Cutting it off before the browser has closed its end too can lose the answer.
+        let gone = async { while socket.read(&mut [0; 64]).await.is_ok_and(|n| n > 0) {} };
+        let _ = with_timeout(Duration::from_secs(1), gone).await;
         socket.abort();
         let _ = with_timeout(Duration::from_millis(200), socket.flush()).await;
         if restart {
