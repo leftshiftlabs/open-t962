@@ -470,18 +470,19 @@ impl App {
             }
             if i == 0 {
                 fb.text(&BOLD, "Wi-Fi", 5, y + 9, Left, true);
-                fb.text(&SMALL, self.wifi_word(), 118, y + 9, Right, true);
+                fb.text(&SMALL, self.wifi_word(), 109, y + 9, Right, true);
+                fb.text(&BOLD, ">", 118, y + 9, Right, true);
                 continue;
             }
             if i > SETTINGS.len() {
                 if i == SETTINGS.len() + 1 {
-                    let new = matches!(self.news, News::New(_));
-                    fb.text(if new { &SMALL } else { &BOLD }, "Firmware", 5, y + 9, Left, true);
-                    if new {
-                        fb.text(&SMALL, "Update available", 118, y + 9, Right, true);
+                    if matches!(self.news, News::New(_)) {
+                        fb.text(&BOLD, "Update available", 5, y + 9, Left, true);
                     } else {
-                        fb.text(&SMALL, Dots(self.version), 118, y + 9, Right, true);
+                        fb.text(&BOLD, "Firmware", 5, y + 9, Left, true);
+                        fb.text(&SMALL, Dots(self.version), 109, y + 9, Right, true);
                     }
+                    fb.text(&BOLD, ">", 118, y + 9, Right, true);
                     continue;
                 }
                 fb.text(&BOLD, "About this oven", 5, y + 9, Left, true);

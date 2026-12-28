@@ -133,8 +133,12 @@ impl App {
             NetState::Unset => "Set up",
             NetState::Joining => "Joining",
             NetState::Online => {
-                let name = &self.net.ssid;
-                &name[..name.char_indices().nth(15).map_or(name.len(), |c| c.0)]
+                // As much of the name as the menu has room for.
+                let mut name = self.net.ssid.as_str();
+                while width(&SMALL, name) > 72 {
+                    name = &name[..name.char_indices().next_back().map_or(0, |c| c.0)]
+                }
+                name
             }
             NetState::WrongPassword => "Wrong password",
             NetState::NotFound => "Not found",

@@ -123,7 +123,7 @@ The network and its password are kept through updates, restarts and power cuts, 
 
 **Degrees**, in the menu, switches the panel and the web page between °C, the default, and °F. It only changes what is shown. Curves, messages between the chips and the API stay in °C, and set temperatures are kept as whole °C. A multiple of 5 °F comes back as the same number.
 
-**Firmware**, in the menu, shows the oven's version there, or **Update available**. Its page shows the version on each chip and any new release. Without Wi-Fi it says so. **Join** tries the saved network again with one press and **Wi-Fi** opens that page. **Check** asks GitHub now and **Install** updates both chips. It is one update in three steps that never leaves its screen: downloading, starting the Wi-Fi board's new firmware, and updating the oven. A dot on the home screen means there is a new version.
+**Firmware**, in the menu, shows the oven's version there. When there is a new release, that line says **Update available** instead. Its page shows the version on each chip and any new release. Without Wi-Fi it says so. **Join** tries the saved network again with one press and **Wi-Fi** opens that page. **Check** asks GitHub now and **Install** updates both chips. It is one update in three steps that never leaves its screen: downloading, starting the Wi-Fi board's new firmware, and updating the oven. A dot on the home screen means there is a new version.
 
 ## 5. Profiles, the way process engineers do it
 

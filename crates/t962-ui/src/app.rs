@@ -1451,6 +1451,18 @@ mod tests {
     }
 
     #[test]
+    fn a_long_network_name_leaves_room_in_the_menu() {
+        let mut a = online();
+        a.net.state = NetState::Online;
+        for (name, shown) in [("Workshop", "Workshop"), ("WWWWWWWWWWWWWWWWWWWWWWWW", ""), ("Wörkshöp of the whole street", "")] {
+            a.net.ssid = name.try_into().unwrap();
+            let w = a.wifi_word();
+            assert!(name.starts_with(w) && w.len() > 7 && crate::gfx::width(&crate::gfx::SMALL, w) <= 72, "{w}");
+            assert!(shown.is_empty() || w == shown);
+        }
+    }
+
+    #[test]
     fn only_a_curve_that_was_picked_is_saved() {
         let mut a = online();
         a.incoming(ToOven::Slot { slot: 3, curve: Some(curve("Three", &[50, 100])) });
