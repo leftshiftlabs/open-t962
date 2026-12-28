@@ -475,11 +475,13 @@ impl App {
             }
             if i > SETTINGS.len() {
                 if i == SETTINGS.len() + 1 {
-                    fb.text(&BOLD, "Firmware", 5, y + 9, Left, true);
-                    match self.news {
-                        News::New(v) => fb.text(&SMALL, format_args!("{} is out", Dots(v)), 118, y + 9, Right, true),
-                        _ => fb.text(&BOLD, ">", 118, y + 9, Right, true),
-                    };
+                    let new = matches!(self.news, News::New(_));
+                    fb.text(if new { &SMALL } else { &BOLD }, "Firmware", 5, y + 9, Left, true);
+                    if new {
+                        fb.text(&SMALL, "Update available", 118, y + 9, Right, true);
+                    } else {
+                        fb.text(&SMALL, Dots(self.version), 118, y + 9, Right, true);
+                    }
                     continue;
                 }
                 fb.text(&BOLD, "About this oven", 5, y + 9, Left, true);
@@ -594,7 +596,7 @@ impl App {
             _ if net == NetState::Off => fb.label(&BOLD, "Wi-Fi is off", 2, 13, Left),
             _ if net == NetState::Joining => fb.label(&BOLD, "Joining Wi-Fi", 2, 13, Left),
             _ if !self.online() => fb.label(&BOLD, "Not on Wi-Fi", 2, 13, Left),
-            News::New(v) => fb.label(&BOLD, format_args!("{} is out", Dots(v)), 2, 13, Left),
+            News::New(_) => fb.label(&BOLD, "Update available", 2, 13, Left),
             News::Checking => fb.label(&BOLD, "Checking", 2, 13, Left),
             News::Current => fb.label(&BOLD, "Up to date", 2, 13, Left),
             News::NoAnswer => fb.label(&BOLD, "No answer", 2, 13, Left),
@@ -613,7 +615,10 @@ impl App {
             News::NotInstalled => "The web page says why.",
             _ => "",
         };
-        fb.label(&SMALL, hint, 2, 45, Left);
+        match self.news {
+            News::New(v) if self.online() => fb.label(&SMALL, format_args!("New version {}", Dots(v)), 2, 45, Left),
+            _ => fb.label(&SMALL, hint, 2, 45, Left),
+        };
         let first = match net {
             _ if self.can_check() => "Check",
             _ if !self.board => "",

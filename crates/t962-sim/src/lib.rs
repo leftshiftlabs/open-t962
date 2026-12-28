@@ -152,6 +152,18 @@ pub fn visit(name: &str) -> World {
             w.show_step(2, Doing::Restart);
             w.app.incoming(ToOven::UpdateBegin(Header::new([9, 0, 0], &[0; 1000])))
         }
+        "Menu" => {
+            go(&mut w, &[F3], 0);
+            go(&mut w, &[F2; 8], 0)
+        }
+        "Menu with an update" => {
+            w.released = Some([0, 9, 0]);
+            go(&mut w, &[F3], 0);
+            go(&mut w, &[F2; 8], 0);
+            go(&mut w, &[F4, F1], 0);
+            settle(&mut w, 2000);
+            go(&mut w, &[S], 0)
+        }
         "Firmware" | "Firmware offline" | "New firmware" | "Firmware not installed" => {
             if !matches!(name, "Firmware" | "Firmware offline") {
                 w.released = Some([0, 9, 0])
@@ -173,7 +185,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 47] = [
+pub const VIEWS: [&str; 49] = [
     "Boot",
     "Home",
     "Home offline",
@@ -189,6 +201,8 @@ pub const VIEWS: [&str; 47] = [
     "Baking",
     "Bake in Fahrenheit",
     "Settings",
+    "Menu",
+    "Menu with an update",
     "About",
     "Preheat",
     "Climb",
