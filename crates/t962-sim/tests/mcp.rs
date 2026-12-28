@@ -168,3 +168,13 @@ fn assistants_need_the_password_too() {
     let evil = Request { origin: "http://evil.example", ..request("POST", "/mcp", b"{}") };
     assert_eq!(w.serve(&evil).status, 403);
 }
+
+#[test]
+fn only_someone_signed_in_can_read_the_password() {
+    let mut w = world();
+    assert_eq!(w.serve(&request("GET", "/api/v1/password", b"")).status, 401);
+    let key = w.hub.password.clone().unwrap();
+    let r = w.serve(&Request { api_key: &key, ..request("GET", "/api/v1/password", b"") });
+    let Body::Bytes(b) = r.body else { panic!() };
+    assert_eq!((r.status, serde_json::from_slice::<Value>(&b).unwrap()), (200, json!({ "password": key })));
+}

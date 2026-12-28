@@ -110,7 +110,9 @@ Everything the web page does goes through an API. Its docs are on the oven, at `
 curl -H "X-Api-Key: YOUR-PASSWORD" http://t962.local/api/v1/status
 ```
 
-The oven is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can plan a profile from a data sheet, start a run and tell you how it went:
+The oven is also an [MCP](https://modelcontextprotocol.io) server, so an assistant can plan a profile from a data sheet, start a run and tell you how it went.
+
+To connect one, open **Settings** on the oven's web page and press **Set up an assistant**. It has ready-made steps for Claude Code, Codex, Cursor, VS Code, Copilot CLI, Gemini CLI, opencode, Amp, Zed and Claude Desktop, with your oven's address and password filled in. For anything else, this is what most of them take:
 
 ```json
 {

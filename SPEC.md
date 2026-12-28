@@ -125,7 +125,7 @@ The index uses the oven's own sensors. A board can run cooler than the air aroun
 
 ## 6. API
 
-Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 25 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
+Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 25 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The web page's `#assistants` page has steps for the common ones with the address and password filled in. It reads the password from `GET /password`, which answers only someone already signed in. The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
 
 | Rule | Reason |
 |---|---|

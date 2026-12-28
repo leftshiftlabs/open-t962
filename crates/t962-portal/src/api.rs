@@ -558,6 +558,7 @@ impl Hub {
                     .push(("Set-Cookie", "t962=; Path=/; Max-Age=0".into()));
                 Ok(out)
             }
+            ("GET", "password", None, _) => ok(json!({ "password": self.password })),
             ("GET", "updates", None, _) => ok(self.updates_json()),
             ("PATCH", "updates", None, _) => {
                 let v: Value = parse(r)?;

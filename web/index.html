@@ -95,6 +95,16 @@ a.row:hover strong { text-decoration: underline }
 .acts { display: flex; flex-wrap: wrap; gap: 10px; padding: 22px 0 0 }
 .say { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--page); padding: 12px 18px; border-radius: 4px; max-width: calc(100vw - 40px); z-index: 9 }
 .say:empty { display: none }
+.set { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px 44px; align-items: start; padding-top: 8px }
+.set nav a { display: block; padding: 10px 14px; border-left: 3px solid var(--line); color: inherit; text-decoration: none }
+.set nav a:hover { text-decoration: underline }
+.set nav a[aria-current] { border-color: var(--act); background: var(--sheet); font-weight: 700 }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 28px }
+.steps > li { counter-increment: n; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px 8px }
+.steps > li::before { content: counter(n); font-size: 18px; font-weight: 700; color: var(--act) }
+.steps > li > * { grid-column: 2 } .steps > li > :first-child { grid-row: 1 }
+.copy { display: flex; gap: 12px; align-items: start; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 10px 10px 10px 16px }
+.copy pre { flex: 1; min-width: 0; margin: 0; padding: 9px 0; font-family: ui-monospace, Menlo, monospace; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere }
 .gate { max-width: 420px; margin: 12vh auto 0; display: grid; gap: 16px }
 .gate input { font-size: 22px; letter-spacing: .06em }
 .drop { border: 2px dashed var(--soft); border-radius: 6px; padding: 24px; display: grid; gap: 12px; justify-items: start }
@@ -113,6 +123,8 @@ summary { cursor: pointer; padding: 10px 0; color: var(--act); font-weight: 700 
   .pick { grid-template-columns: 22px minmax(0, 1fr) auto } .pick svg { display: none }
   .over { left: 16px; right: 16px } .plot { height: 260px } .fields { grid-template-columns: 1fr }
   .go .big { flex: 1 }
+  .set { grid-template-columns: minmax(0, 1fr) } .set nav { display: grid; grid-template-columns: 1fr 1fr }
+  .copy { flex-direction: column; padding: 6px 14px 14px } .copy pre { flex: none; width: 100% }
 }
 code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;overflow-wrap:anywhere}
 </style>
@@ -318,7 +330,7 @@ const pages = {
       <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, press F4 on the oven.</p></section>
       <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, on the oven: press F4 for Wi-Fi, then F4 again for Pass.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
-      <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">An assistant that speaks MCP can plan profiles, start runs and read the results. Give it this address${access.password ? " and the web password as <code>X-Api-Key</code>" : ""}:</p><p style="margin-top:8px"><code>http://${wifi.state === "online" ? wifi.address : "t962.local"}/mcp</code></p><p class="soft small" style="margin-top:8px">It can switch the heater on, so stay near the oven when you use one.</p></section></div></div>`;
+      <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">Claude Code, Codex, Cursor and others can plan profiles, start runs and read the results.</p><div class="acts" style="padding-top:14px"><a class="btn" href="#assistants">Set up an assistant</a></div></section></div></div>`;
     if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
     if ($("out")) $("out").onclick = attempt(async () => { await api("POST", "/logout"); gate() });
     let file = null;
@@ -365,7 +377,51 @@ const pages = {
     });
     return follow;
   },
+  async assistants(id) {
+    const { password } = await api("GET", "/password"), all = helpers(`http://${location.host}/mcp`, password);
+    const name = all[id] ? id : all[store.get("assistant")] ? store.get("assistant") : "claude-code", { title, steps, hand, note } = all[name];
+    if (id === name) store.set("assistant", name);
+    const box = (t, what) => `<div class="copy"><pre>${esc(t)}</pre><button data-copy="${esc(t)}" aria-label="Copy ${what}">Copy</button></div>`;
+    const ask = "What is my reflow oven doing right now?";
+    main.innerHTML = `<div class="head"><h1>Set up an AI assistant</h1><a href="#settings">All settings</a></div>
+      <p style="max-width:66ch">Your assistant can plan profiles, start runs and read the results. It has to run on a computer on the same network as the oven.</p>
+      <p style="max-width:66ch;margin:10px 0 22px"><b>It can switch the heater on.</b> Stay near the oven when you use one.</p>
+      <div class="set"><nav aria-label="Assistants">${Object.entries(all).map(([k, a]) => `<a href="#assistants/${k}" ${k === name ? 'aria-current="true"' : ""}>${a.title}</a>`).join("")}</nav>
+      <div><h2 style="margin-bottom:18px">${title}</h2><ol class="steps">${steps.map(([text, copy, link]) => `<li><p>${text}</p>${link ? `<div><a class="btn" href="${esc(link)}">Add to ${title}</a></div>` : ""}${copy ? box(copy, "this step") : ""}</li>`).join("")}<li><p>Ask it something:</p>${box(ask, "the question")}</li></ol>
+      ${hand ? `<details style="margin:18px 0 0 38px"><summary>Nothing opened?</summary><p style="margin:6px 0 10px">${hand[0]}</p>${box(hand[1], "the settings")}</details>` : ""}
+      <div class="soft small" style="margin:26px 0 0 38px;max-width:62ch;display:grid;gap:8px">${note ? `<p>${note}</p>` : ""}${password ? "<p>These steps contain the oven's web password, so don't share them.</p>" : ""}<p>If the oven's address${password ? " or password" : ""} changes, remove <b>oven</b> from ${name === "other" ? "the assistant" : title} and set it up again.</p></div></div></div>`;
+    document.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copy(b.dataset.copy));
+  },
 };
+
+/* Browsers only offer navigator.clipboard over https. */
+function copy(text) {
+  const t = document.createElement("textarea"), was = document.activeElement;
+  t.value = text; t.style.cssText = "position:fixed;top:0;opacity:0"; t.readOnly = true;
+  document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); was?.focus();
+  say(ok ? "Copied" : "Your browser blocked that. Select the text and copy it.");
+}
+
+/* Each step is its text, something to copy, and a link that does it. */
+function helpers(url, key) {
+  const head = key ? { headers: { "X-Api-Key": key } } : {}, http = { type: "http", url, ...head };
+  const flag = sep => key ? ` --header "X-Api-Key${sep}${key}"` : "", nice = v => JSON.stringify(v, null, 2);
+  const run = "Run this in a terminal:", merge = section => `If the file already has <code>${section}</code>, put just the <code>oven</code> part inside it.`;
+  const check = "Start it and type <code>/mcp</code>. The oven should be in the list.";
+  return {
+    "claude-code": { title: "Claude Code", steps: [[run, `claude mcp add --transport http --scope user oven ${url}${flag(": ")}`], [check]] },
+    codex: { title: "Codex", steps: [key ? ["Add this to the end of <code>~/.codex/config.toml</code>, and make the file if it isn't there:", `[mcp_servers.oven]\nurl = "${url}"\nhttp_headers = { "X-Api-Key" = "${key}" }`] : [run, `codex mcp add oven --url ${url}`], [check]] },
+    cursor: { title: "Cursor", steps: [["Press this, then confirm in Cursor:", "", `cursor://anysphere.cursor-deeplink/mcp/install?name=oven&config=${encodeURIComponent(btoa(JSON.stringify({ url, ...head })))}`]], hand: [`Put this in <code>~/.cursor/mcp.json</code>. ${merge("mcpServers")}`, nice({ mcpServers: { oven: { url, ...head } } })] },
+    vscode: { title: "VS Code", steps: [["Press this, then choose Install in VS Code:", "", `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "oven", ...http }))}`]], hand: [`Run <b>MCP: Open User Configuration</b> from the Command Palette and put this in the file. ${merge("servers")}`, nice({ servers: { oven: http } })], note: "Copilot uses the oven in Agent mode." },
+    copilot: { title: "Copilot CLI", steps: [[run, `copilot mcp add --transport http${flag(": ")} oven ${url}`], [check]] },
+    gemini: { title: "Gemini CLI", steps: [[run, `gemini mcp add --scope user --transport http${flag(": ")} oven ${url}`], [check]], note: "Gemini CLI only connects in folders you've told it to trust." },
+    opencode: { title: "opencode", steps: [[run, `opencode mcp add oven --url ${url}${flag("=")}`]] },
+    amp: { title: "Amp", steps: [[run, `amp mcp add oven${flag("=")} ${url}`]] },
+    zed: { title: "Zed", steps: [["Run <b>zed: open settings file</b> from the command palette and add this:", nice({ context_servers: { oven: { url, ...head } } })]], note: merge("context_servers") },
+    "claude-desktop": { title: "Claude Desktop", steps: [["Install <a href=\"https://nodejs.org\" target=\"_blank\" rel=\"noopener\">Node.js</a> if you don't have it. Claude Desktop needs it to reach something on your own network."], ["In Settings, open Developer, choose Edit Config, and put this in the file:", nice({ mcpServers: { oven: { command: "npx", args: ["-y", "mcp-remote", url, "--allow-http", ...(key ? ["--header", `X-Api-Key:${key}`] : [])] } } })], ["Quit Claude Desktop and open it again."]], note: merge("mcpServers") },
+    other: { title: "Something else", steps: [["Most assistants take a file like this:", nice({ mcpServers: { oven: http } })], [`If yours has a form, choose HTTP or Streamable HTTP and use this address${key ? `, with a header called <code>X-Api-Key</code> set to <code>${key}</code>` : ""}:`, url]], note: merge("mcpServers") },
+  };
+}
 
 const DIALS = [["ramp", "Heat to the soak", "°C/s", .3, 3, .1], ["soakTemps.min", "Soak starts at", "°C", 60, 220, 1], ["soakTemps.max", "Soak ends at", "°C", 60, 230, 1], ["soakSecs", "Soak lasts", "s", 0, 240, 5], ["climb", "Heat to the peak", "°C/s", .3, 3, .1], ["peak", "Peak", "°C", 100, 300, 1], ["holdSecs", "Hold the peak", "s", 0, 60, 1], ["cooling", "Cool down", "°C/s", .3, 4, .1]];
 const FRESH = { ramp: 1.2, soakTemps: { min: 150, max: 185 }, soakSecs: 50, climb: 1.3, peak: 240, holdSecs: 5, cooling: 1.8 };
@@ -468,7 +524,7 @@ async function poll() {
 async function route() {
   const [name, id] = (location.hash.slice(1) || "oven").split("/");
   view = pages[name] ? name : "oven"; leave?.(); leave = tickPage = null;
-  document.querySelectorAll("nav a").forEach(a => a.toggleAttribute("aria-current", a.hash === "#" + view));
+  document.querySelectorAll("nav a").forEach(a => a.toggleAttribute("aria-current", a.hash === "#" + (view === "assistants" ? "settings" : view)));
   scrollTo(0, 0);
   await attempt(async () => { tickPage = await pages[view](id) || null; tickPage?.() })();
 }

@@ -94,6 +94,7 @@ paths = {
     "/access": {"get": op("Password", "Check access", obj(password=about(B, "Whether password mode is on"), signedIn=B), open=True)},
     "/login": {"post": op("Password", "Sign in", obj(signedIn=B), 401, open=True, send=body({**obj("password", password=S), "example": {"password": "ABCD-2345-EFGH"}}), text="Sets a cookie. Scripts can send the password as `X-Api-Key` instead.")},
     "/logout": {"post": op("Password", "Sign out", obj(signedIn=B))},
+    "/password": {"get": op("Password", "Read the password", obj(password=about(maybe(S), "Null when password mode is off")), text="For setting up scripts and assistants. Only someone already signed in can read it.")},
     "/updates": {"get": op("Updates", "Read versions", ref("Updates")),
         "post": op("Updates", "Install firmware", obj(installing=S), 409, 422, code="202", send={"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
             text="Takes the file for either chip and works out which it is for. The file is checked before anything is changed."),

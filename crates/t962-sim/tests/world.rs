@@ -102,7 +102,7 @@ fn password_mode_guards_everything_but_stop() {
             routes += 1;
         }
     }
-    assert_eq!(routes, 35);
+    assert_eq!(routes, 36);
 
     let ask = |w: &mut World, key: &str, cookie: &str| {
         w.serve(&Request { api_key: key, cookie, ..request("GET", "/api/v1/status", b"") }).status
