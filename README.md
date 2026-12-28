@@ -16,8 +16,6 @@ open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP
 
 > [!WARNING]
 > **This is new, and it controls a mains heater.** It has soldered a board on a real oven, but only one oven has run it, and only a few times. A full tray came out with some of the solder not melted. Try your curve on a scrap board first, and check the joints before you do more. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
->
-> **Give the Wi-Fi board its own USB charger.** On the oven's 5 V supply it kept restarting.
 
 ## What you get
 
