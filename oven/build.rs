@@ -2,7 +2,7 @@ use t962_ui::gfx::{Align::Left, BOLD, Fb, SMALL};
 
 /// The bootloader has no room for fonts, so its few words are drawn here.
 fn pictures() -> String {
-    let words = [("Updating oven", "Leave it plugged in"), ("Waiting", "for the Wi-Fi board")];
+    let words = [("Updating oven", "Leave it plugged in"), ("Waiting", "for Wi-Fi board")];
     let mut end = 0;
     let words = words.map(|(title, hint)| {
         let mut fb = Fb::new();

@@ -45,6 +45,8 @@ pub struct Bus {
     pub erases: u32,
     /// The power fails after this many more page writes.
     pub cut_after: Option<u32>,
+    /// Until then the supply is too weak to read the program right.
+    pub weak_until: u32,
     pub off: bool,
     cycles: u32,
     fetched: u32,
@@ -317,7 +319,7 @@ impl Bus {
 impl Memory for Bus {
     fn r8(&mut self, at: u32) -> u8 {
         self.cycles += 2;
-        self.bytes::<1>(at)[0]
+        self.bytes::<1>(at)[0] ^ (self.now < self.weak_until && (0x4000..0x2_0000).contains(&at)) as u8
     }
     fn r16(&mut self, at: u32) -> u16 {
         self.cycles += 2;
@@ -369,6 +371,7 @@ impl Chip {
             watchdog_resets: 0,
             erases: 0,
             cut_after: None,
+            weak_until: 0,
             off: false,
             cycles: 0,
             fetched: 0,

@@ -490,7 +490,7 @@ fn the_bootloader_draws_the_same_picture_as_the_app() {
         for _ in 0..203 {
             r.chip.ms()
         }
-        suns.extend((0..128).find(|&s| wrong(&r, ["Waiting", "for the Wi-Fi board"], s, None).is_empty()));
+        suns.extend((0..128).find(|&s| wrong(&r, ["Waiting", "for Wi-Fi board"], s, None).is_empty()));
         if suns.len() == 40 {
             r.picture("waiting")
         }
@@ -515,6 +515,36 @@ fn an_update_finishes_after_a_power_cut() {
     }
 }
 
+/// The Wi-Fi board starts on the same supply and pulls it down for a moment.
+#[test]
+fn a_weak_start_goes_straight_to_the_app() {
+    let mut r = Rig::new();
+    r.ready();
+    let erases = r.chip.bus.erases;
+    let start = |r: &mut Rig, weak: u32, key: u32, limit: u32| {
+        r.chip.power_cycle();
+        r.hub = Hub::new(|| 0x1234_5678);
+        r.hub.start();
+        let now = r.chip.bus.now;
+        r.chip.bus.weak_until = now + weak;
+        r.chip.bus.down.push(Key::S);
+        r.ms(key);
+        r.chip.bus.down.clear();
+        r.until(limit, |r| r.hub.oven_version.is_some());
+    };
+    let file = built("oven.t962");
+    r.staged = Staged(Header::parse(&file).ok(), file[HEADER..].to_vec());
+    for (weak, key) in [(0, 10), (300, 10), (10, 300), (300, 300)] {
+        start(&mut r, weak, key, 1500);
+        assert_eq!((r.hub.updated, r.chip.bus.erases), (None, erases), "{weak} {key}");
+    }
+    // Without a board to ask, it tries again by itself.
+    r.staged = Staged::default();
+    start(&mut r, 3000, 10, 7000);
+    start(&mut r, 0, 3000, 7000);
+    assert_eq!(r.chip.bus.erases, erases);
+}
+
 #[test]
 fn an_app_that_keeps_crashing_can_be_replaced() {
     let mut flash = built("oven-flash.img");
@@ -532,7 +562,7 @@ fn an_app_that_keeps_crashing_can_be_replaced() {
     let header = Header::parse(&file).unwrap();
     r.staged = Staged(Some(header), file[HEADER..].to_vec());
     r.until(60_000, |r| r.hub.oven_version == Some(header.version));
-    assert_eq!(r.chip.bus.watchdog_resets, 3);
+    assert!(r.chip.bus.watchdog_resets <= 4, "it may try the old one again first");
 }
 
 /// The board's wires to the chip, one of them cut off now and then.

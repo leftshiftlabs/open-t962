@@ -3,6 +3,7 @@
 //!
 //! It waits for a program when the app asks, when there is no intact app, when
 //! the app keeps crashing, or when S is held at power-on.
+//! It tries the app again every five seconds until a program arrives.
 
 #![no_std]
 #![no_main]
@@ -93,20 +94,26 @@ extern "C" fn main() -> ! {
     init();
     let asked = get(STAY) == ASKED;
     put(STAY, 0);
-    let stay = asked | crashed_too_often() | (get(PIN0) & S == 0);
-    if !stay && Header::parse(flash::read(APP_PAGE, 32)).is_ok_and(|h| intact(&h)) {
-        jump(APP)
-    }
-    lcd::init();
+    let mut stay = asked | crashed_too_often();
     // The app has drawn the start of it already, with more words than fit here.
-    let mut scene = Scene { sun: climb::place(0, 1), waiting: !asked };
-    if !asked {
-        scene = Scene::new(true)
-    }
-    put(CRASHES, NO_CRASHES);
+    let mut scene = Scene { sun: climb::place(0, 1), waiting: false };
     let mut boot = count_start() ^ 0xB007;
-
+    let mut shown = asked;
+    lcd::init();
     loop {
+        // The Wi-Fi board starts on the same supply and pulls it down for a
+        // moment, which can make the flash or the key read wrong.
+        while !stay {
+            if get(PIN0) & S != 0 && Header::parse(flash::read(APP_PAGE, 32)).is_ok_and(|h| intact(&h)) {
+                jump(APP)
+            }
+            stay = now() > 500
+        }
+        stay = false;
+        if !shown {
+            shown = true;
+            scene = Scene::new(true)
+        }
         take_program(boot, &mut scene);
         boot = boot.wrapping_add(1);
     }

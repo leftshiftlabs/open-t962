@@ -223,7 +223,7 @@ Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of
 3. The bootloader drives the heater pin off, erases, writes in 256 byte pieces and checks the CRC.
 4. If power fails halfway, the bootloader finds no valid app and asks the board for the file again.
 
-An update takes 14 seconds. (Measured) The bootloader also waits for a file when the app has crashed three times in a row, or when S is held at power-on.
+An update takes 14 seconds. (Measured) The bootloader also waits for a file when the app is damaged, when it has crashed three times in a row, or when S is held at power-on. A normal start goes straight to the app and shows nothing of this. The Wi-Fi board starts on the same supply and can pull it down for a moment, so the bootloader checks the app and the key again for half a second before it believes that something is wrong. While it waits, it tries the app again every 5 seconds.
 
 While it works, a small sun climbs a mountain shaped like a solder curve and lights it on the way. If no program arrives, the screen says so and the sun walks to and fro. The bootloader has no fonts, so the build draws its words.
 

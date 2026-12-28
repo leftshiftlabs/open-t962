@@ -23,7 +23,7 @@ SIZE = 128 * 1024
 APP_PAGE, APP = 0x4000, 0x4100
 # Goes up when `oven/src/bin/boot.rs` changes. An oven with a lower one offers to
 # replace its bootloader. The first one had no number.
-BOOT, BOOT_VERSION = 8192, 1
+BOOT, BOOT_VERSION = 8192, 2
 
 
 def flat(name, start):
