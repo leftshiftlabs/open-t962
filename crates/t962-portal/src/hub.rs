@@ -486,9 +486,11 @@ impl Hub {
             (Some(i), Some(c)) => {
                 let p = &mut self.profiles[i];
                 if p.temps[..] != c.temps[..] || p.name != c.name.as_str() {
+                    if p.temps[..] != c.temps[..] {
+                        p.recipe = None
+                    }
                     p.name = c.name.as_str().into();
                     p.temps = c.temps.to_vec();
-                    p.recipe = None;
                     self.keep_profile(i);
                 }
             }

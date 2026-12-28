@@ -50,10 +50,14 @@ pub extern "C" fn join() {
     with(|w| w.hub.join("Workshop", "correct horse"))
 }
 
-/// Types one character on the Wi-Fi password page.
+/// Presses the next key towards typing `c`. Gives 1 when that typed it.
 #[unsafe(no_mangle)]
-pub extern "C" fn type_char(c: u8) {
-    with(|w| crate::press_for(w, c))
+pub extern "C" fn type_char(c: u8) -> u32 {
+    with(|w| {
+        let k = w.app.typing.towards(c);
+        w.key(k);
+        (k == Key::S && w.app.typing.text.as_bytes().last() == Some(&c)) as u32
+    })
 }
 
 /// Room for a request of `n` bytes.

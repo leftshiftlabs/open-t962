@@ -3,6 +3,7 @@ use crate::gfx::{Align::*, *};
 use crate::scenes::*;
 use core::fmt::Write;
 use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
+use crate::typing::{ACTIONS, COLUMNS, Cell};
 use t962_link::{FromOven, NetState, PasswordKey, String};
 
 struct Ip([u8; 4]);
@@ -14,6 +15,16 @@ impl core::fmt::Display for Ip {
 }
 
 const SHOWN: usize = 4;
+
+/// Turns what is in a box around, with its corners off.
+fn lift(fb: &mut Fb, x: i32, y: i32, w: i32, h: i32) {
+    for i in 0..w * h {
+        let (dx, dy) = (i % w, i / w);
+        if !((dx == 0 || dx == w - 1) && (dy == 0 || dy == h - 1)) {
+            fb.flip(x + dx, y + dy)
+        }
+    }
+}
 
 impl App {
     fn is_current(&self, i: usize) -> bool {
@@ -70,16 +81,11 @@ impl App {
                 }
             }
             (Networks, S) => self.go(Wifi),
-            (Typing, _) if self.typing.choosing() => match k {
-                S => self.typing.back(),
-                _ => self.typing.choose(k as u8),
+            (Typing, _) => match self.typing.key(k) {
+                Some(Cell::Done) => self.join(),
+                Some(_) => self.go(Networks),
+                None => {}
             },
-            (Typing, F4) => {
-                self.typing.text.pop();
-            }
-            (Typing, S) if self.typing.text.len() >= 8 => self.join(),
-            (Typing, S) => self.go(Networks),
-            (Typing, _) => self.typing.open(k as u8),
             // Asked for a new password, every key but Yes takes the question back.
             (Password, F1 | S) if asked.is_some() => {}
             (Password, F1) => self.tell_password(if self.password.is_some() {
@@ -298,68 +304,58 @@ impl App {
 
     pub(crate) fn typing(&self, fb: &mut Fb) {
         let t = &self.typing;
-        let from = t.text.len().saturating_sub(19);
-        let end = fb.text(&MONO, &t.text[from..], 3, 11, Left, true).max(3);
+        let from = t.text.len().saturating_sub(17);
+        let mut end = 0;
+        if !t.text.is_empty() {
+            end = fb.text(&MONO, &t.text[from..], 2, 9, Left, true)
+        } else if t.name {
+            fb.text(&SMALL, "Name", 5, 9, Left, true);
+        } else {
+            let ssid = self.found.get(self.net_row).map_or("", |f| &f.ssid);
+            fb.text(&SMALL, format_args!("Password for {ssid}"), 5, 9, Left, true);
+        }
         if self.now / 400 % 2 == 0 {
-            fb.rect(end + 1, 2, 2, 10, true)
+            fb.rect(end + 1, 1, 2, 9, true)
         }
         for x in 0..W {
-            fb.set(x, 14, x & 1 == 0)
+            fb.set(x, 11, x & 1 == 0)
         }
-        if !t.choosing() {
-            let ssid = self.found.get(self.net_row).map_or("", |f| &f.ssid);
-            fb.text(&SMALL, "Password for", 64, 27, Center, true);
-            fb.text(&BOLD, ssid, 64, 40, Center, true);
-            let ready = t.text.len() >= 8;
-            let del = if t.text.is_empty() { "" } else { "Del" };
-            keys(fb, ["abc", "ABC", "1#", del], if ready { "Join" } else { "Back" });
-            return;
-        }
-        for k in 0..4u8 {
-            let c = t.choice(k);
-            let x = k as i32 * 25;
-            if c.is_empty() {
-                continue;
-            }
-            fb.rect(x + 1, 17, 23, 1, true);
-            fb.rect(x + 1, 51, 23, 1, true);
-            fb.rect(x, 18, 1, 33, true);
-            fb.rect(x + 24, 18, 1, 33, true);
-            let one = |c: u8| if c == b' ' { '_' } else { c as char };
-            if let [c] = *c {
-                let mut small = Fb::new();
-                small.text(&MONO, one(c), 0, 10, Left, true);
-                for y in 0..26 {
-                    for sx in 0..14 {
-                        if small.px[y as usize / 16][sx as usize / 2] >> (y / 2 % 8) & 1 != 0 {
-                            fb.set(x + 6 + sx, 22 + y, true)
-                        }
+        let (row, col) = t.place();
+        for r in 0..ACTIONS {
+            for c in 0..COLUMNS {
+                if let Cell::Char(ch) = t.cell(r, c) {
+                    let (x, y) = (10 + c as i32 * 12, 20 + r as i32 * 8);
+                    fb.text(&TINY, ch as char, x - 2, y, Left, true);
+                    if (r, c) == (row, col) {
+                        lift(fb, x - 5, y - 8, 11, 10)
                     }
                 }
-                continue;
-            }
-            let (per, f, tall) = match c.len() {
-                0..5 => (2, &MONO, 12),
-                5..10 => (3, &TINY, 10),
-                _ => (3, &TINY, 8),
-            };
-            let rows = c.len().div_ceil(per) as i32;
-            for (i, &c) in c.iter().enumerate() {
-                let (col, row) = ((i % per) as i32, (i / per) as i32);
-                fb.text(
-                    f,
-                    one(c),
-                    x + 13 - per as i32 * 7 / 2 + col * 7,
-                    42 - rows * tall / 2 + row * tall,
-                    Left,
-                    true,
-                );
             }
         }
-        for (i, k) in ["F1", "F2", "F3", "F4"].into_iter().enumerate() {
-            cap(fb, k, 12 + i as i32 * 25, 55);
+        for i in 0..COLUMNS / 2 {
+            let cell = t.cell(ACTIONS, i * 2);
+            let (x, word) = (12 + i as i32 * 26, t.word(cell));
+            fb.text(&SMALL, word, x, 44, Center, true);
+            let half = width(&SMALL, word) / 2 + 2;
+            if cell == Cell::Done && !t.ready() {
+                for k in 0..200 {
+                    let (dx, dy) = (k % 25, k / 25);
+                    if (dx + dy) % 2 == 0 {
+                        fb.set(x - 12 + dx, 37 + dy, false)
+                    }
+                }
+            }
+            if row == ACTIONS && i == col / 2 {
+                lift(fb, x - half, 36, half * 2 + 1, 10)
+            }
         }
-        button(fb, "Back");
+        let main = match t.chosen() {
+            Cell::Done if !t.ready() => "",
+            Cell::Letters | Cell::Numbers => "OK",
+            Cell::Space => "Type",
+            c => t.word(c),
+        };
+        keys(fb, ["<", ">", "Down", if t.text.is_empty() { "Back" } else { "Del" }], main);
     }
 
     pub(crate) fn scan(&self, fb: &mut Fb) {

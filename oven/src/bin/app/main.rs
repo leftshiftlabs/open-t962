@@ -133,7 +133,7 @@ extern "C" fn main() -> ! {
             }
         }
 
-        let settled = !app.heating() && !matches!(app.screen, Screen::Edit | Screen::Setup);
+        let settled = !app.heating() && app.screen != Screen::Setup;
         if settled && drive.heat == 0 && t - checked > 1000 {
             checked = t;
             saved.update(app)

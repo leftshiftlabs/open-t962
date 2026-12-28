@@ -259,7 +259,7 @@ fn both_lists_follow_each_other() {
     assert_eq!(call(&mut w, "PUT", "/profiles/2/oven", Value::Null).0, 200);
     run(&mut w, 500);
     assert_eq!(w.app.name(6), "Leaded 63/37");
-    for k in [Key::F2].into_iter().chain([Key::F3; 5]).chain([Key::F4]).chain([Key::F2; 24]).chain([Key::F4, Key::S]) {
+    for k in [Key::F2].into_iter().chain([Key::F3; 5]).chain([Key::F4, Key::F3]).chain([Key::F2; 24]).chain([Key::F4, Key::S]) {
         w.key(k)
     }
     run(&mut w, 500);
@@ -268,7 +268,23 @@ fn both_lists_follow_each_other() {
     let id = mine(&mut w)["id"].as_u64().unwrap();
     assert_eq!(call(&mut w, "DELETE", &format!("/profiles/{id}"), Value::Null).0, 200);
     run(&mut w, 500);
-    assert_eq!((w.app.name(5), w.app.name(6)), ("Leaded 63/37", "New curve"));
+    assert_eq!((w.app.name(5), w.app.count()), ("Leaded 63/37", 6));
+
+    // A new name from the panel leaves the sliders alone. A new shape doesn't.
+    let leaded = |w: &mut World| get(w, "/profiles").as_array().unwrap().iter().find(|p| p["id"] == 2).unwrap().clone();
+    assert!(leaded(&mut w)["recipe"].is_object());
+    // Past the end of the name to Save: down to the last row, then right.
+    for k in [Key::F2, Key::F4, Key::F2, Key::F4, Key::F3, Key::F3, Key::F3, Key::F1, Key::S] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    assert_eq!(leaded(&mut w)["name"], "Leaded 63/3");
+    assert!(leaded(&mut w)["recipe"].is_object());
+    for k in [Key::F4, Key::S, Key::F4, Key::S] {
+        w.key(k)
+    }
+    run(&mut w, 500);
+    assert!(leaded(&mut w)["recipe"].is_null());
 }
 
 fn until(w: &mut World, secs: u32, what: &str, done: impl Fn(&mut World) -> bool) {

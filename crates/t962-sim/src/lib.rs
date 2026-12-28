@@ -24,31 +24,13 @@ fn settle(w: &mut World, ms: u32) {
     }
 }
 
-/// Types one character the way a person would.
-fn press_for(w: &mut World, c: u8) {
-    use Key::*;
-    if w.app.screen != Screen::Typing {
-        return;
-    }
-    let set = match c {
-        b'a'..=b'z' => F1,
-        b'A'..=b'Z' => F2,
-        _ => F3,
-    };
-    if w.app.typing.choice(0).first().is_some_and(|f| match set {
-        F1 => !f.is_ascii_lowercase(),
-        F2 => !f.is_ascii_uppercase(),
-        _ => f.is_ascii_alphabetic(),
-    }) {
-        w.key(S)
-    }
-    if !w.app.typing.choosing() {
-        w.key(set)
-    }
-    let n = w.app.typing.text.len();
-    while w.app.typing.text.len() == n {
-        let k = (0..4).find(|&k| w.app.typing.choice(k).contains(&c));
-        w.key([F1, F2, F3, F4][k.expect("typable") as usize]);
+/// Types on the panel's keyboard the way a person would.
+fn write(w: &mut World, text: &str) {
+    for c in text.bytes() {
+        let n = w.app.typing.text.len();
+        while w.app.typing.text.len() == n {
+            w.key(w.app.typing.towards(c))
+        }
     }
 }
 
@@ -71,9 +53,22 @@ pub fn visit(name: &str) -> World {
     match name {
         "Home" => {}
         "Curves" => go(&mut w, &[F2], 0),
-        "Edit" => {
-            go(&mut w, &[F2, F2, F2, F4], 0);
-            go(&mut w, &[F2; 24], 0)
+        "Change a curve" | "Shape" | "Shape, longer soak" | "Dots" | "Name" | "Delete" => {
+            go(&mut w, &[F2, F2, F4], 0);
+            match name {
+                "Shape" => go(&mut w, &[S, F4, F4], 0),
+                "Shape, longer soak" => go(&mut w, &[S, F2, F2, F4, F4, F4, F4, F4], 0),
+                "Dots" => {
+                    go(&mut w, &[F3], 0);
+                    go(&mut w, &[F2; 24], 0)
+                }
+                "Name" => {
+                    go(&mut w, &[F2, F4], 0);
+                    write(&mut w, "2")
+                }
+                "Delete" => go(&mut w, &[F4], 0),
+                _ => {}
+            }
         }
         "Bake" => go(&mut w, &[F1], 0),
         "Bake time" => go(&mut w, &[F1, F2], 0),
@@ -102,22 +97,15 @@ pub fn visit(name: &str) -> World {
             settle(&mut w, 1600);
             go(&mut w, &[F2], 0)
         }
-        "Wi-Fi typing" | "Wi-Fi typing a letter" | "Wi-Fi ready to join" => {
+        "Wi-Fi typing" | "Wi-Fi symbols" | "Wi-Fi ready to join" => {
             go(&mut w, &[F4, F1, F2], 0);
             settle(&mut w, 1600);
             go(&mut w, &[F4], 0);
-            let text: &[u8] = match name {
-                "Wi-Fi typing" => b"corr",
-                "Wi-Fi typing a letter" => b"correct h",
-                _ => b"correct horse",
-            };
-            for &c in text {
-                press_for(&mut w, c)
-            }
+            write(&mut w, if name == "Wi-Fi ready to join" { "correct horse" } else { "corr" });
             match name {
                 "Wi-Fi typing" => {}
-                "Wi-Fi typing a letter" => go(&mut w, &[F3], 0),
-                _ => go(&mut w, &[S], 0),
+                "Wi-Fi symbols" => write(&mut w, "3&"),
+                _ => go(&mut w, &[F3, F3, F3, F2, F2, F2], 0),
             }
         }
         "Wi-Fi joining" => {
@@ -170,11 +158,16 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 36] = [
+pub const VIEWS: [&str; 41] = [
     "Boot",
     "Home",
     "Curves",
-    "Edit",
+    "Change a curve",
+    "Shape",
+    "Shape, longer soak",
+    "Dots",
+    "Name",
+    "Delete",
     "Bake",
     "Bake time",
     "Baking",
@@ -192,7 +185,7 @@ pub const VIEWS: [&str; 36] = [
     "Wi-Fi set up",
     "Wi-Fi networks",
     "Wi-Fi typing",
-    "Wi-Fi typing a letter",
+    "Wi-Fi symbols",
     "Wi-Fi ready to join",
     "Wi-Fi joining",
     "Wi-Fi wrong password",

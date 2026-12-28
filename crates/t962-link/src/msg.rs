@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 /// Seconds between the points of a curve.
 pub const STEP_SECS: u16 = 10;
 pub const POINTS: usize = 60;
+/// Letters in a curve's name.
+pub const NAME: usize = 16;
 pub const CHUNK: usize = 256;
 pub const MIN_TEMP: u16 = 20;
 pub const MAX_TEMP: u16 = 300;
@@ -18,7 +20,7 @@ pub type Version = [u8; 3];
 /// A named curve with a temperature every 10 seconds.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Curve {
-    pub name: String<16>,
+    pub name: String<NAME>,
     /// Solder melting point, 0 when there is no solder.
     pub melt: u16,
     pub temps: Vec<u16, POINTS>,

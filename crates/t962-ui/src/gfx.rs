@@ -81,7 +81,7 @@ pub static TITLE: FontRenderer = FontRenderer::new::<u8g2_font_helvB14_tr>();
 pub static NUM18: FontRenderer = FontRenderer::new::<u8g2_font_logisoso18_tn>();
 pub static NUM24: FontRenderer = FontRenderer::new::<u8g2_font_logisoso24_tn>();
 pub static MONO: FontRenderer = FontRenderer::new::<u8g2_font_t0_12b_tr>();
-pub static TINY: FontRenderer = FontRenderer::new::<u8g2_font_6x10_tr>();
+pub static TINY: FontRenderer = FontRenderer::new::<u8g2_font_5x8_tr>();
 pub static CODE: FontRenderer = FontRenderer::new::<u8g2_font_9x15B_tr>();
 pub static NUM32: FontRenderer = FontRenderer::new::<u8g2_font_logisoso32_tn>();
 

@@ -80,20 +80,29 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-36 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+41 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
 
 **Keys** are drawn as small caps with their names, F1 to F4 and S, above what each one does, because the real keys are spread wider than the display. A key with no cap does nothing on that screen.
 
-**Back** is S. Where S does something else, such as Start or Save, Back is F1. In the curve editor it is F1 on the first point, and it undoes the changes. Home ignores S for the first third of a second, so pressing Back twice can't start a run. Holding a key repeats it only where it moves along or changes a number.
+**Back** is S. Where S does something else, such as Start or Save, Back is F1. On the dots page it is F1 on the first dot, and on the keyboard it is also F4 when nothing is typed. Home ignores S for the first third of a second, so pressing Back twice can't start a run. Holding a key repeats it only where it moves along or changes a number.
 
 **Bake** sets one number at a time. F2 switches between temperature and time, and the one being changed is lit from behind.
+
+**Edit**, in the curve list, asks what to change. Work goes into a draft, so Back drops it. A built-in curve is never changed: saving makes a copy named "Mine 1" to "Mine 6", with the same melting point.
+
+- **Shape** changes one value at a time: the peak, the time melted, the soak, the heat up and the cool down. It stretches or scales that part of the curve and leaves the rest as it was. The soak is from 60 to 15 °C below the melting point. A curve that doesn't pass through all of these only offers its peak.
+- **Name** opens the keyboard.
+- **Dots** moves single points, one every 10 seconds.
+- **Delete** asks first. The Wi-Fi board keeps its copy of the profile.
+
+**The keyboard** has a highlight that F1, F2 and F3 move left, right and down, going around at the edges. S types what is under it, and F4 deletes. The last row switches to capitals, numbers and symbols, and has space, Back and Join or Save.
 
 **Menu** (F3 on the home screen) opens the settings.
 
 **Wi-Fi** is the first row in the menu, and F4 on the home screen. From there:
 
 1. **On** starts the radio.
-2. **Scan** lists networks. Pick one and type its password. Four keys each hold a group of letters, and each press narrows it, so any character takes at most four presses.
+2. **Scan** lists networks. Pick one and type its password.
 3. **Phone** shows a QR code instead. The phone joins a temporary network with a one-time password, and a page asks for the home network.
 4. Once connected, the page shows the address, **QR** opens the web page on a phone, and **Pass** opens password mode.
 
@@ -177,7 +186,7 @@ An update takes 14 seconds. (Measured) The bootloader also waits for a file when
 | | Used | Available |
 |---|---|---|
 | Bootloader | 6.2 KB | 8 KB |
-| App | 81 KB | 111 KB |
+| App | 86 KB | 111 KB |
 | RAM, static plus deepest stack | 13.8 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.

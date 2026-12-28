@@ -1,5 +1,6 @@
 use crate::gfx::{Fb, Pages};
 use crate::profile::{BUILTIN, Curve};
+use crate::shape::{By, Temps};
 use crate::typing::Typing;
 use t962_heat::Plan;
 use t962_link::heapless::{Deque, String, Vec};
@@ -24,7 +25,11 @@ pub enum Screen {
     Boot,
     Home,
     Pick,
-    Edit,
+    /// What to change about a curve.
+    Change,
+    Shape,
+    Dots,
+    Naming,
     Bake,
     Baking,
     Setup,
@@ -100,6 +105,8 @@ fn celsius(f: i32) -> i32 {
     ((f - 32) * 10 + 9) / 18
 }
 
+/// Coolest a point of a curve can be set to.
+pub(crate) const DOT_MIN: i32 = 20;
 pub const BAKE_MIN: i32 = 30;
 pub const BAKE_MAX: i32 = 300;
 const DISSOLVE_MS: u32 = 320;
@@ -124,10 +131,15 @@ pub struct App {
     pub row: usize,
     pub row_pos: i32,
     /// The curve chosen before the list was opened, as [`App::mark`] gives it.
-    was: usize,
+    pub(crate) was: usize,
+    pub delete_asked: bool,
+    /// The curve being edited, until it is saved.
+    pub(crate) draft: Temps,
     pub point: usize,
-    /// The curve as it was before editing, or `None` for a new one.
-    before: Option<link::Curve>,
+    /// Which value the shape editor is on, and what it has changed so far.
+    pub part: usize,
+    pub(crate) by: By,
+    pub(crate) peak: i32,
     pub slots: [Option<link::Curve>; SLOTS],
     /// Curve sent over Wi-Fi for this run only.
     pub guest: Option<link::Curve>,
@@ -184,8 +196,12 @@ impl App {
             row: 0,
             row_pos: 0,
             was: 0,
+            delete_asked: false,
+            draft: Vec::new(),
             point: 0,
-            before: None,
+            part: 0,
+            by: [0; 4],
+            peak: 0,
             slots: [const { None }; SLOTS],
             guest: None,
             settings: [8, 10, 100, 100, 100, 100, 0],
@@ -241,7 +257,7 @@ impl App {
     }
 
     /// The line a mark stands for, or the first if that curve is gone.
-    fn place(&self, mark: usize) -> usize {
+    pub(crate) fn place(&self, mark: usize) -> usize {
         match mark.checked_sub(BUILTIN.len()) {
             None => mark,
             Some(s) if self.slots[s].is_some() => BUILTIN.len() + self.slots[..s].iter().flatten().count(),
@@ -249,19 +265,15 @@ impl App {
         }
     }
 
-    fn used(&self) -> usize {
-        BUILTIN.len() + self.slots.iter().flatten().count()
-    }
-
-    /// Lines in the curve list. "New curve" is the last while a slot is free.
+    /// Lines in the curve list.
     pub fn count(&self) -> usize {
-        (self.used() + 1).min(BUILTIN.len() + SLOTS)
+        BUILTIN.len() + self.slots.iter().flatten().count()
     }
 
     pub fn name(&self, i: usize) -> &str {
         match self.slot(i).and_then(|s| self.slots[s].as_ref()) {
             Some(c) => &c.name,
-            None => BUILTIN.get(i).map_or("New curve", |b| b.name),
+            None => BUILTIN.get(i).map_or("", |b| b.name),
         }
     }
 
@@ -292,49 +304,16 @@ impl App {
             .map_or_else(|| self.melt(self.sel), |c| c.melt as i32)
     }
 
-    fn new_curve(&mut self) {
-        let Some(s) = self.slots.iter().position(Option::is_none) else {
-            return;
-        };
-        let mut name = String::new();
-        let _ = name.push_str("Mine ");
-        let _ = name.push((b'1' + s as u8) as char);
-        self.slots[s] = Some(link::Curve {
-            name,
-            melt: BUILTIN[0].melt as u16,
-            temps: BUILTIN[0].temps.iter().copied().collect(),
-        });
-        self.sel = BUILTIN.len() + self.slots[..s].iter().flatten().count();
-        self.before = None;
-        self.point = 0;
-        self.go(Screen::Edit);
-    }
-
-    /// Leaves the editor with the curve as it was.
-    fn undo(&mut self) {
-        if let Some(s) = self.slot(self.sel) {
-            self.slots[s] = self.before.take();
-        }
-        self.sel = self.sel.min(self.used());
-        self.go(Screen::Pick)
-    }
-
     fn set_slot(&mut self, slot: usize, curve: Option<link::Curve>) {
-        let held = self.slot(self.sel);
-        let fresh = held.is_none() && self.sel >= BUILTIN.len();
-        if self.screen == Screen::Edit && held == Some(slot) {
-            self.before.clone_from(&curve)
-        }
+        let held = self.mark(self.sel);
         self.slots[slot] = curve;
-        if held.is_some_and(|h| self.slots[h].is_none()) || fresh {
-            self.sel = 0;
-            if self.screen == Screen::Edit {
+        self.sel = self.place(held);
+        if self.editing() && held == BUILTIN.len() + slot {
+            if self.slots[slot].is_some() {
+                self.start_draft()
+            } else {
                 self.go(Screen::Pick)
             }
-        } else if let Some(h) = held {
-            self.sel = BUILTIN.len() + self.slots[..h].iter().flatten().count();
-            let last = self.curve(self.sel).0.len() - 1;
-            self.point = self.point.min(last);
         }
     }
 
@@ -367,7 +346,7 @@ impl App {
     }
 
     /// One press of - or +: 5 °C, or to the next 10 °F.
-    fn step(&self, c: i32, up: bool, min: i32) -> i32 {
+    pub(crate) fn step(&self, c: i32, up: bool, min: i32) -> i32 {
         let c = match (self.fahrenheit(), up) {
             (false, false) => c - 5,
             (false, true) => c + 5,
@@ -437,6 +416,7 @@ impl App {
 
     pub(crate) fn go(&mut self, s: Screen) {
         self.screen = s;
+        self.delete_asked = false;
         self.entered = self.now;
         self.dissolve_from = Some(self.now);
         self.snapshot = true;
@@ -501,26 +481,7 @@ impl App {
             }
             (Pick, F2) => self.sel = (self.sel + count - 1) % count,
             (Pick, F3) => self.sel = (self.sel + 1) % count,
-            (Pick, S) if self.sel >= self.used() => self.new_curve(),
-            (Pick, F4) => {
-                if let Some(s) = self.slot(self.sel) {
-                    self.before.clone_from(&self.slots[s]);
-                    self.point = 0;
-                    self.go(Edit)
-                }
-            }
-            (Edit, F1) if self.point == 0 => self.undo(),
-            (Edit, F1) => self.point = self.point.saturating_sub(1),
-            (Edit, F2) => self.point = (self.point + 1).min(self.curve(self.sel).0.len() - 1),
-            (Edit, F3 | F4) => {
-                let Some(slot) = self.slot(self.sel) else {
-                    return;
-                };
-                let v = self.step(self.curve(self.sel).0[self.point] as i32, k == F4, 20);
-                if let Some(c) = &mut self.slots[slot] {
-                    c.temps[self.point] = v as u16
-                }
-            }
+            (Pick, F4) => self.go(Change),
             (Bake, F1) => self.go(Home),
             (Bake | Baking, F2) => self.bake_time = !self.bake_time,
             (Bake | Baking, F3 | F4) if !self.bake_time => {
@@ -551,16 +512,6 @@ impl App {
                     *v = (*v + if k == F3 { -1 } else { 1 }).clamp(s.min, s.max);
                 }
             },
-            (Edit, S) => {
-                if let Some(slot) = self.slot(self.sel) {
-                    let curve = self.slots[slot].clone();
-                    self.say(FromOven::Slot {
-                        slot: slot as u8,
-                        curve,
-                    });
-                }
-                self.go(Home)
-            }
             (Setup, S) => {
                 self.say_settings();
                 self.go(Home)
@@ -574,6 +525,7 @@ impl App {
                 self.guest = None;
                 self.go(Home)
             }
+            (Change | Shape | Dots | Naming, _) => self.edit_key(k),
             (Wifi | Networks | Typing | Scan | Password, _) => self.wifi_key(k, asked),
             _ => {}
         }
@@ -585,11 +537,12 @@ impl App {
         use Key::*;
         match (self.screen, k) {
             (_, S) => false,
-            (Screen::Edit, F1) => self.point > 0,
-            (Screen::Edit, _) | (Screen::Bake | Screen::Baking, F3 | F4) => true,
+            (Screen::Dots, F1) => self.point > 0,
+            (Screen::Dots, _) | (Screen::Bake | Screen::Baking | Screen::Shape, F3 | F4) => true,
             (Screen::Setup | Screen::Networks, F1 | F2) => true,
             (Screen::Setup, _) => self.row > 0 && self.row <= SETTINGS.len(),
-            (Screen::Typing, F4) => !self.typing.choosing(),
+            (Screen::Typing | Screen::Naming, F4) => !self.typing.text.is_empty(),
+            (Screen::Typing | Screen::Naming, _) => true,
             _ => false,
         }
     }
@@ -905,6 +858,7 @@ impl Default for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::typing::Cell;
 
     fn home() -> App {
         let mut a = App::new();
@@ -1057,7 +1011,7 @@ mod tests {
             assert!(a.setpoint().is_none_or(|t| t <= 300));
             seen |= 1 << a.screen as u32;
         }
-        assert_eq!(seen, (1 << 18) - 1);
+        assert_eq!(seen, (1 << 21) - 1);
     }
 
     fn online() -> App {
@@ -1154,18 +1108,11 @@ mod tests {
         });
         a.incoming(ToOven::Found { index: 0, network });
         a.key(Key::F4);
-        a.key(Key::F1);
-        for _ in 0..8 {
-            while !a.typing.text.ends_with('a') || a.typing.choice(0).len() != 6 {
-                a.key(Key::F1)
-            }
-            a.typing.text.push('b').unwrap();
-        }
-        a.key(Key::S);
-        a.key(Key::S);
+        write(&mut a, "Pass word~1");
+        to(&mut a, Cell::Done);
         assert!(
             matches!(a.outgoing(), Some(FromOven::Join { ssid, password })
-            if ssid == "Workshop" && password == "abababababababab")
+            if ssid == "Workshop" && password == "Pass word~1")
         );
         assert_eq!((a.screen, a.typing.text.len()), (Screen::Wifi, 0));
     }
@@ -1195,7 +1142,7 @@ mod tests {
         for _ in 0..100 {
             a.advance(40, 40, 240);
         }
-        assert_eq!((a.sel, a.sel_pos), (5, 5 * 256));
+        assert_eq!((a.sel, a.sel_pos), (4, 4 * 256));
     }
 
     #[test]
@@ -1251,7 +1198,7 @@ mod tests {
             a.incoming(ToOven::Slot { slot, curve: Some(curve(name, &[50, 100])) });
         }
         a.sel = 6;
-        for k in [Key::F2, Key::F3, Key::F3, Key::F3] {
+        for k in [Key::F2, Key::F3, Key::F3] {
             a.key(k)
         }
         a.incoming(ToOven::Slot { slot: 0, curve: Some(curve("Zero", &[50, 100])) });
@@ -1259,29 +1206,120 @@ mod tests {
         assert_eq!((a.screen, a.name(a.sel)), (Screen::Home, "Three"));
     }
 
-    #[test]
-    fn leaving_the_editor_undoes_it() {
-        let mut a = online();
-        let mine = curve("Mine", &[50, 100, 150]);
-        a.incoming(ToOven::Slot { slot: 0, curve: Some(mine.clone()) });
-        while a.outgoing().is_some() {}
-        a.sel = 5;
-        for k in [Key::F2, Key::F4, Key::F4, Key::F2, Key::F4] {
-            a.key(k)
+    fn write(a: &mut App, text: &str) {
+        for c in text.bytes() {
+            let n = a.typing.text.len();
+            while a.typing.text.len() == n {
+                a.key(a.typing.towards(c))
+            }
         }
-        assert_ne!(a.slots[0], Some(mine.clone()));
-        assert!(a.repeats(Key::F1));
-        a.key(Key::F1);
-        assert!(a.screen == Screen::Edit && !a.repeats(Key::F1));
-        a.key(Key::F1);
-        assert_eq!((a.screen, &a.slots[0]), (Screen::Pick, &Some(mine)));
-        assert_eq!(a.outgoing(), None);
+    }
 
-        a.key(Key::F3);
-        a.key(Key::S);
-        assert_eq!((a.screen, a.name(a.sel)), (Screen::Edit, "Mine 2"));
-        a.key(Key::F1);
-        assert_eq!((a.screen, a.name(a.sel), a.slots[1].is_none()), (Screen::Pick, "New curve", true));
+    /// Moves the highlight to a word in the last row and presses it.
+    fn to(a: &mut App, c: Cell) {
+        while a.typing.chosen() != c {
+            a.key(if a.typing.place().0 == 3 { Key::F2 } else { Key::F3 })
+        }
+        a.key(Key::S)
+    }
+
+    fn press(a: &mut App, keys: &[Key]) {
+        keys.iter().for_each(|k| a.key(*k))
+    }
+
+    /// Everything said about curves, as slot and name.
+    fn said(a: &mut App) -> Vec<(u8, Option<String<16>>), 8> {
+        core::iter::from_fn(|| a.outgoing())
+            .filter_map(|m| if let FromOven::Slot { slot, curve } = m { Some((slot, curve.map(|c| c.name))) } else { None })
+            .collect()
+    }
+
+    #[test]
+    fn leaving_an_editor_changes_nothing() {
+        use Key::*;
+        let mut a = online();
+        press(&mut a, &[F2, F4, S, F4, F4, F2, F3, F1]);
+        assert_eq!(a.screen, Screen::Change);
+        press(&mut a, &[F3, F4, F2, F4]);
+        assert!(a.repeats(F1));
+        a.key(F1);
+        assert!(a.screen == Screen::Dots && !a.repeats(F1));
+        press(&mut a, &[F1, F2, F4, F1, F4]);
+        assert_eq!(a.screen, Screen::Naming);
+        while a.screen == Screen::Naming {
+            a.key(F4)
+        }
+        press(&mut a, &[F1, F1]);
+        assert_eq!((a.screen, a.count(), a.sel), (Screen::Home, 5, 0));
+        assert!(said(&mut a).is_empty());
+    }
+
+    #[test]
+    fn a_built_in_curve_is_changed_in_a_copy() {
+        use Key::*;
+        let mut a = online();
+        // The leaded curve, with a hotter peak and more time melted.
+        press(&mut a, &[F2, F3, F3, F4, S, F4, F2, F4, S]);
+        assert_eq!((a.screen, a.name(a.sel), a.melt(a.sel)), (Screen::Pick, "Mine 1", 183));
+        assert_eq!((a.curve(a.sel).peak(), a.curve(a.sel).secs()), (220, 370));
+        assert_eq!(a.curve(2).peak(), 215);
+        assert_eq!(said(&mut a)[..], [(0, Some("Mine 1".try_into().unwrap()))]);
+        a.key(F1);
+        assert_eq!((a.screen, a.name(a.sel)), (Screen::Home, "Mine 1"));
+    }
+
+    #[test]
+    fn curves_can_be_renamed_and_deleted_on_the_panel() {
+        use Key::*;
+        let mut a = online();
+        a.incoming(ToOven::Slot { slot: 2, curve: Some(curve("Mine", &[50, 100, 150])) });
+        said(&mut a);
+        press(&mut a, &[F2, F2, F4, F2]);
+        write(&mut a, " B");
+        to(&mut a, Cell::Done);
+        assert_eq!((a.screen, a.name(a.sel), a.curve(a.sel).peak()), (Screen::Pick, "Mine B", 150));
+        assert_eq!(said(&mut a)[..], [(2, Some("Mine B".try_into().unwrap()))]);
+
+        press(&mut a, &[F4, F4, S, F4, F1]);
+        assert_eq!((a.screen, a.count()), (Screen::Change, 6));
+        press(&mut a, &[F4, F2]);
+        assert_eq!((a.screen, a.count(), a.sel), (Screen::Pick, 5, 4));
+        assert_eq!(said(&mut a)[..], [(2, None)]);
+        a.key(F1);
+        assert_eq!(a.sel, 0);
+        // Built-in curves stay.
+        press(&mut a, &[F2, F4, F4, F2]);
+        assert_eq!((a.screen, a.count()), (Screen::Naming, 5));
+    }
+
+    #[test]
+    fn full_places_leave_built_in_curves_alone() {
+        use Key::*;
+        let mut a = online();
+        for slot in 0..SLOTS as u8 {
+            a.incoming(ToOven::Slot { slot, curve: Some(curve("Full", &[50, 100])) });
+        }
+        press(&mut a, &[F2, F4, S, F2, F3]);
+        assert_eq!(a.screen, Screen::Change);
+        // The last place goes while a built-in curve is being changed.
+        a.incoming(ToOven::Slot { slot: 5, curve: None });
+        press(&mut a, &[S, F4]);
+        assert_eq!(a.screen, Screen::Shape);
+        a.incoming(ToOven::Slot { slot: 5, curve: Some(curve("Full", &[50, 100])) });
+        a.key(S);
+        assert_eq!((a.screen, a.count()), (Screen::Change, 11));
+    }
+
+    #[test]
+    fn a_curve_changed_or_removed_from_the_web_drops_the_draft() {
+        use Key::*;
+        let mut a = online();
+        a.incoming(ToOven::Slot { slot: 0, curve: Some(curve("One", &[50, 100, 150])) });
+        press(&mut a, &[F2, F2, F4, F3, F2, F2]);
+        a.incoming(ToOven::Slot { slot: 0, curve: Some(curve("One", &[60, 90])) });
+        assert_eq!((a.screen, a.point, &a.draft[..]), (Screen::Dots, 1, &[60, 90][..]));
+        a.incoming(ToOven::Slot { slot: 0, curve: None });
+        assert_eq!((a.screen, a.sel), (Screen::Pick, 0));
     }
 
     #[test]
@@ -1314,14 +1352,13 @@ mod tests {
             a.incoming(ToOven::Found { index, network });
         }
         a.key(Key::F4);
-        a.typing.text.push_str("abc").unwrap();
-        a.key(Key::S);
+        write(&mut a, "abc");
+        to(&mut a, Cell::Back);
         assert_eq!(a.screen, Screen::Networks);
         a.key(Key::F4);
         assert_eq!((a.screen, a.typing.text.as_str()), (Screen::Typing, "abc"));
-        for k in [Key::S, Key::F2, Key::F4] {
-            a.key(k)
-        }
+        to(&mut a, Cell::Back);
+        press(&mut a, &[Key::F2, Key::F4]);
         assert_eq!((a.screen, a.typing.text.as_str()), (Screen::Typing, ""));
     }
 

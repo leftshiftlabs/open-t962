@@ -1,12 +1,12 @@
 use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen, setting};
 use crate::gfx::{Align::*, *};
-use crate::profile::{BUILTIN, Curve};
+use crate::profile::Curve;
 use core::fmt::{self, Display, Formatter};
 use t962_link::{Fault, News, UNIT, Version};
 
 pub(crate) type Ridge = [i16; 128];
 
-struct Clock(i32);
+pub(crate) struct Clock(pub i32);
 impl Display for Clock {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(f, "{}:{:02}", self.0 / 60, self.0 % 60)
@@ -21,7 +21,7 @@ impl Display for Dots {
     }
 }
 
-fn rise(temp: i32, h: i32) -> i32 {
+pub(crate) fn rise(temp: i32, h: i32) -> i32 {
     ((temp - 20) * h / 230).clamp(0, h + 8)
 }
 
@@ -238,7 +238,9 @@ impl App {
             Screen::Boot => self.boot(fb, age),
             Screen::Home => self.home(fb),
             Screen::Pick => self.pick(fb),
-            Screen::Edit => self.edit(fb),
+            Screen::Change => self.change(fb),
+            Screen::Shape => self.reshaping(fb),
+            Screen::Dots => self.dots(fb),
             Screen::Bake | Screen::Baking => self.bake(fb),
             Screen::Setup => self.setup(fb),
             Screen::About => self.about(fb),
@@ -247,7 +249,7 @@ impl App {
             Screen::Fault => self.fault(fb),
             Screen::Wifi => self.wifi(fb, age),
             Screen::Networks => self.networks(fb),
-            Screen::Typing => self.typing(fb),
+            Screen::Typing | Screen::Naming => self.typing(fb),
             Screen::Scan => self.scan(fb),
             Screen::Password => self.password(fb),
             Screen::Update => self.updating(fb),
@@ -331,6 +333,12 @@ impl App {
                 prev = v;
             }
         }
+        self.heading(fb);
+        keys(fb, ["Back", "<", ">", "Edit"], "Use");
+    }
+
+    /// The chosen curve's name, peak and length.
+    pub(crate) fn heading(&self, fb: &mut Fb) {
         let c = self.curve(self.sel);
         fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
         fb.label(
@@ -340,60 +348,6 @@ impl App {
             9,
             Right,
         );
-        keys(
-            fb,
-            [
-                "Back",
-                "<",
-                ">",
-                if self.slot(self.sel).is_some() {
-                    "Edit"
-                } else {
-                    ""
-                },
-            ],
-            if self.sel < BUILTIN.len() || self.slot(self.sel).is_some() {
-                "Use"
-            } else {
-                "New"
-            },
-        );
-    }
-
-    fn edit(&self, fb: &mut Fb) {
-        let c = self.curve(self.sel);
-        let r = ridge(c, 0, W, 23);
-        stars(fb, self.now, 30, 14);
-        mountain(fb, &r, FOOT);
-        let x = self.point as i32 * 10 * 127 / c.secs();
-        let y = FOOT - r[x as usize] as i32;
-        fb.rect(x - 1, y - 14, 3, 15, false);
-        fb.line(x, y - 13, x, y, true);
-        let side = if x > 112 { -1 } else { 1 };
-        for i in 1..12 {
-            let wave = sin((self.now / 5) as i32 - i * 26) * i / 700;
-            for j in 0..6 {
-                fb.set(x + i * side, y - 13 + j + wave, i < 11 || j % 3 != 1)
-            }
-        }
-        fb.disc(x, y, 2, true);
-        fb.label(&BOLD, self.name(self.sel), 1, 9, Left);
-        fb.label(
-            &BOLD,
-            format_args!(
-                "{}  {}{}",
-                Clock(self.point as i32 * 10),
-                self.shown(c.0[self.point] as i32),
-                self.letter()
-            ),
-            127,
-            9,
-            Right,
-        );
-        let f = self.fahrenheit();
-        let (less, more) = if f { ("-10", "+10") } else { ("-5", "+5") };
-        let left = if self.point == 0 { "Back" } else { "<" };
-        keys(fb, [left, ">", less, more], "Save");
     }
 
     fn bake(&self, fb: &mut Fb) {
@@ -477,7 +431,7 @@ impl App {
         );
     }
 
-    fn letter(&self) -> char {
+    pub(crate) fn letter(&self) -> char {
         if self.fahrenheit() { 'F' } else { 'C' }
     }
 

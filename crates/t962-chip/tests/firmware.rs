@@ -142,7 +142,7 @@ fn starts_and_shows_every_kind_of_screen() {
     r.picture("boot");
     r.ms(2500);
     r.picture("home");
-    for (k, name) in [(Key::F2, "curves"), (Key::S, "home2"), (Key::F1, "bake"), (Key::S, "baking"), (Key::S, "stopped"), (Key::F3, "setup")] {
+    for (k, name) in [(Key::F2, "curves"), (Key::S, "home2"), (Key::F1, "bake"), (Key::S, "baking"), (Key::S, "stopped"), (Key::F2, "curves2"), (Key::F4, "change"), (Key::S, "shape"), (Key::F4, "shape2"), (Key::F1, "change2"), (Key::F3, "dots"), (Key::F1, "change3"), (Key::F2, "name"), (Key::F4, "name2")] {
         r.press(k);
         r.ms(500);
         r.picture(name);
@@ -176,8 +176,9 @@ fn wifi_pages_fit_in_memory() {
     r.picture("networks");
     r.press(Key::F4);
     look(&mut r, Key::F1, "typing");
-    for _ in 0..3 {
-        r.press(Key::S);
+    // The highlight goes to the last row, then to Back.
+    for k in [Key::F3, Key::F3, Key::F3, Key::F1, Key::S, Key::S] {
+        r.press(k);
     }
     r.hub.net_changed(Net { state: NetState::PhoneSetup, ssid: "T962".try_into().unwrap(), ip: [192, 168, 4, 1], bars: 4, setup_password: "ABCD2345".try_into().unwrap() });
     r.ms(500);
@@ -295,9 +296,8 @@ fn settings_and_curves_survive_power_cuts() {
     let mut r = Rig::new();
     r.ready();
     assert_eq!(r.ask("PUT", "/api/v1/profiles/1/oven", "").0, 200);
-    r.ms(500);
+    r.until(1500, |r| r.hub.slots[0].is_some());
     let kept = r.hub.slots.clone();
-    assert!(kept[0].is_some());
     for i in 0..12 {
         let beep = format!(r#"{{"finishBeep":{}}}"#, i as f32 / 10.0);
         assert_eq!(r.ask("PATCH", "/api/v1/settings", &beep).0, 200);

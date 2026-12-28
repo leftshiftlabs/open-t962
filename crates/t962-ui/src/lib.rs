@@ -3,10 +3,12 @@
 //! and draws 128x64 frames. It never touches the heater.
 
 pub mod app;
+mod edit;
 pub mod gfx;
 pub mod profile;
 mod scenes;
-mod typing;
+mod shape;
+pub mod typing;
 mod wifi;
 
 pub use app::{App, Key, Screen, VERSION};
