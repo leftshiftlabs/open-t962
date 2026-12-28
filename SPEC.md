@@ -43,7 +43,9 @@ GPIO41 and GPIO42 must be **open-drain, active low, never driven high**. The ESP
 | Display data, RS, RW, E, CS | P1.16-23, P0.22, P0.19, P0.18, P0.12 and P0.13 | Factory code |
 | Temperature sensors | ADC0 channels 1 and 2 | Factory code |
 
-The factory firmware switches heat on when the oven is 5 or more below target and the fan on when it is more than 10 above. It never uses the serial port, so it can't be controlled from outside.
+The factory firmware switches heat on when the oven is 5 or more below target and the fan on when it is more than 10 above or the run is over. Both are only ever fully on or off, and the chip's PWM unit is never used. It never uses the serial port either, so it can't be controlled from outside.
+
+The fan is a shaded-pole mains motor behind a triac. The triac's driver (MOC3021) fires at any point of the mains wave and then stays on to the end of that half cycle. The board has no way to see where the wave is, so the fan's speed can't be set smoothly, only by leaving out whole bursts.
 
 The display is blue with pale pixels, 128 x 64. No terminal temperature sensor is fitted, so absolute accuracy depends on calibration.
 
@@ -210,7 +212,20 @@ RAM is the tight one. The app checks that the stack hasn't reached its variables
 
 ## 9. Heat control and safety
 
-Crate `t962-heat`, four times a second. It heats towards where the curve will be in 10 seconds, because the elements are slow. The heater switches on for part of each half second. The fan runs off mains through a triac, so it switches a tenth of a second at a time, spread evenly, and stays off below 10%. As in the factory firmware, it normally rests until the oven has to cool.
+Crate `t962-heat`, four times a second. It heats towards where the curve will be in 10 seconds, and looks 7.5 seconds ahead along the oven's own slope, because the elements go on heating for about half a minute after they are switched off. On the way down there is no heat unless the oven is below its curve. The heater is on for part of each half second, to the nearest 10 ms, and what rounding leaves over goes into the next half second.
+
+The fan rests until the oven is over its curve and cooling is due. It starts with a second of full power, runs for at least 3 seconds, and never runs below 40%. It switches a tenth of a second at a time, spread evenly. Slower than that it jerks instead of turning, which the reference firmware does. While it blows, the two sensors drift 15 to 25 °C apart, which is a reason not to run it while heating.
+
+These rules were chosen by running them, the reference firmware's and the factory's on models of two real ovens, made from their [logged](https://github.com/UnifiedEngineering/T-962-improvements/issues/46) [runs](https://github.com/UnifiedEngineering/T-962-improvements/issues/181), with three sorts of paste and the heat turned up by 0, 30 and 60%:
+
+| | Off by, while cooling | Fan starts in a run | Fan while heating |
+|---|---|---|---|
+| Now | 9 °C | 3 | off |
+| 0.2.2 | 15 °C | 4 | rarely |
+| Factory | 12 °C | 50 | off |
+| Reference | 14 °C | never stops | always, in jerks |
+
+At full heat a T-962 climbs 1.0 to 1.7 °C a second, less as it gets hotter. A curve that asks for more falls behind, whatever the firmware.
 
 | Condition | Action |
 |---|---|

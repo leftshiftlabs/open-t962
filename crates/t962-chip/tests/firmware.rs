@@ -206,14 +206,16 @@ fn runs_a_whole_solder_curve() {
     assert_eq!(r.ask("POST", "/api/v1/start", r#"{"profile":1}"#).0, 202);
     r.ms(2000);
     assert_eq!(r.hub.status.activity, Activity::Reflow);
-    let (mut top, mut off) = (0, 0);
+    let (mut top, mut off, mut behind) = (0, 0, 0);
     while r.hub.status.activity == Activity::Reflow {
         r.ms(1000);
         let s = r.hub.status;
         top = top.max(s.temp10);
         // The oven can't cool as fast as the last part asks.
         if (60..200).contains(&s.elapsed) {
-            off = off.max((s.temp10 - s.aim.unwrap_or(0) as i16 * 10).abs());
+            let by = (s.temp10 - s.aim.unwrap_or(0) as i16 * 10).abs();
+            // At full heat it's the oven that is slow.
+            if s.heat < 100 { off = off.max(by) } else { behind = behind.max(by) }
         }
         if s.elapsed % 30 == 0 {
             println!("{:4} s aim {:?} temp {} heat {} fan {}", s.elapsed, s.aim, s.temp10, s.heat, s.fan);
@@ -222,9 +224,10 @@ fn runs_a_whole_solder_curve() {
     r.ms(1500);
     r.picture("done");
     println!("{}", r.ask("GET", "/api/v1/runs", "").1);
-    println!("top {top}, off by up to {off}");
+    println!("top {top}, off by up to {off}, {behind} at full heat");
     assert_eq!(r.hub.status.fault, None);
-    assert!(off < 100);
+    assert!((2300..2500).contains(&top));
+    assert!(off < 100 && behind < 150);
 }
 
 #[test]
@@ -232,8 +235,15 @@ fn bakes_when_asked_and_stops_when_told() {
     let mut r = Rig::new();
     r.ready();
     assert_eq!(r.ask("POST", "/api/v1/bake", r#"{"temp":60,"minutes":5}"#).0, 202);
-    r.until(60_000, |r| r.chip.bus.oven.temp > 58.0);
-    r.ms(20_000);
+    r.until(60_000, |r| r.chip.bus.oven.temp > 45.0);
+    let (mut asked, before) = (0, r.chip.bus.heater_ms);
+    for _ in 0..600 {
+        r.ms(50);
+        asked += r.hub.status.heat as u32;
+    }
+    let (asked, got) = (asked / 2, r.chip.bus.heater_ms - before);
+    println!("heater on for {got} ms, asked for {asked}");
+    assert!(asked > 1000 && got.abs_diff(asked) < 100);
     let s = r.hub.status;
     assert_eq!((s.activity, s.aim), (Activity::Bake, Some(60)));
     assert!((580..640).contains(&s.temp10), "{s:?}");
@@ -254,12 +264,12 @@ fn the_fan_turns_for_long_enough_to_move_air() {
     r.ms(5000);
     assert!(r.chip.bus.fan_turns.is_empty(), "{:?}", r.chip.bus.fan_turns);
     assert_eq!(r.ask("PATCH", "/api/v1/settings", r#"{"fanMinimum":77}"#).0, 200);
-    r.ms(1000);
+    r.ms(2000);
     r.chip.bus.fan_turns.clear();
     r.ms(10_000);
     let turns = &r.chip.bus.fan_turns;
     println!("{turns:?}");
-    assert!((2900..=3100).contains(&turns.iter().sum::<u32>()));
+    assert!((3900..=4100).contains(&turns.iter().sum::<u32>()));
     assert!(turns[1..turns.len() - 1].iter().all(|&n| n >= 99), "{turns:?}");
 }
 

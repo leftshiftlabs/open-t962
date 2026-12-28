@@ -16,8 +16,16 @@ const MARGIN: i32 = 250;
 /// A sensor that is cut off reads the top of its range.
 const CUT_OFF: i32 = 9000;
 const SAFE: i32 = 500;
-/// Percent. Less than this only makes the fan twitch.
-const LEAST_FAN: i32 = 10;
+/// Percent. The fan is a mains motor that gets whole bursts of power, and jerks
+/// when they are further apart than this makes them.
+const LEAST_FAN: i32 = 40;
+/// Percent. A slower fan than this was asked for means none.
+const NO_FAN: i32 = 10;
+/// Steps of full power that get the fan turning, and the fewest it runs for.
+const KICK: u32 = 4;
+const FAN_RUN: u32 = 12;
+/// Percent. On the way down, less heat than this would only fight the fan.
+const LEAST_HEAT: i32 = 25;
 
 /// What a run wants from the oven now.
 #[derive(Clone, Copy)]
@@ -40,6 +48,8 @@ pub struct Heat {
     at: usize,
     /// Learned heat needed to stay level, in thousandths of a percent.
     hold: i32,
+    /// Steps since the fan was switched on, 0 when it's off.
+    fanning: u32,
     full: Option<(i32, [i32; 2])>,
     apart: i32,
     hot: i32,
@@ -53,6 +63,7 @@ impl Heat {
             past: [0; 2 * PER_SEC as usize],
             at: 0,
             hold: 0,
+            fanning: 0,
             full: None,
             apart: 0,
             hot: 0,
@@ -74,6 +85,7 @@ impl Heat {
 
         let Some(plan) = plan else {
             self.hold = 0;
+            self.fanning = 0;
             self.full = None;
             self.apart = 0;
             self.hot = 0;
@@ -81,17 +93,29 @@ impl Heat {
             return Ok(Drive { heat: 0, fan: if self.cooling { 100 } else { 0 } });
         };
 
-        let aim = if plan.next > plan.aim { plan.next } else { plan.aim };
-        let error = aim - temp;
-        let out = error * 800 + self.hold - slope * 2500;
-        if error.abs() < 150 && (out < 100_000 || error < 0) {
-            self.hold = (self.hold + error * 5 / 4).clamp(0, 60_000);
+        // The elements go on heating for half a minute after they are switched
+        // off, so what counts is where the oven is going.
+        let error = plan.aim - temp;
+        let falling = plan.next < plan.aim - 20;
+        let hold = if falling { 0 } else { self.hold };
+        let out = (plan.next.max(plan.aim) - temp) * 800 + hold - slope * 6000;
+        let useful = if error > 0 { out < 100_000 } else { out > 0 };
+        if error.abs() < 150 && useful && !falling {
+            self.hold = (self.hold + error * 7 / 2).clamp(0, 60_000);
         }
-        let fan = (-out / 1000).max(fan_min as i32).min(100);
-        let drive = Drive {
-            heat: (out / 1000).clamp(0, 100) as u8,
-            fan: if fan < LEAST_FAN { 0 } else { fan as u8 },
+        let heat = (out / 1000).clamp(0, 100);
+        let heat = if falling && (error < 0 || heat < LEAST_HEAT) { 0 } else { heat };
+
+        let want = if heat > 0 { 0 } else { (slope * 2500 - error * 1200) / 1000 };
+        let on = if self.fanning == 0 { want >= LEAST_FAN } else { want > 5 || heat == 0 && self.fanning < FAN_RUN };
+        let always = if fan_min as i32 >= NO_FAN { fan_min as i32 } else { 0 };
+        self.fanning = if on || always > 0 { self.fanning.saturating_add(1) } else { 0 };
+        let fan = match self.fanning {
+            0 => 0,
+            1..=KICK => 100,
+            _ => want.max(always).clamp(LEAST_FAN, 100),
         };
+        let drive = Drive { heat: heat as u8, fan: fan as u8 };
         self.check(sides, temp, &plan, drive.heat)?;
         Ok(drive)
     }
@@ -135,26 +159,36 @@ impl Default for Heat {
     }
 }
 
-/// An oven that behaves roughly like a T-962, for tests and the simulator.
+/// An oven for tests and the simulator. Its numbers come from logged runs of
+/// real ones (UnifiedEngineering/T-962-improvements, issues 46 and 181).
 #[derive(Clone)]
 pub struct Model {
     pub temp: f32,
     /// How warm the elements are, 0 to 1. They keep heating for a while.
     pub glow: f32,
+    /// Power on its way to the elements.
+    lead: f32,
+    walls: f32,
+    /// Degrees per second from elements at full heat.
+    pub power: f32,
+    /// Seconds the elements take to warm up.
+    pub lag: f32,
 }
 
 impl Model {
     pub const ROOM: f32 = 24.0;
 
     pub fn new() -> Self {
-        Model { temp: Self::ROOM, glow: 0.0 }
+        Model { temp: Self::ROOM, glow: 0.0, lead: 0.0, walls: Self::ROOM, power: 3.2, lag: 27.0 }
     }
 
     pub fn step(&mut self, d: Drive, secs: f32) {
-        self.glow += (d.heat as f32 / 100.0 - self.glow) * secs / 7.0;
-        let over = self.temp - Self::ROOM;
-        let loss = over * (0.0035 + 0.009 * d.fan as f32 / 100.0);
-        self.temp += (2.6 * self.glow - loss) * secs;
+        self.lead += (d.heat as f32 / 100.0 - self.lead) * secs / 3.0;
+        self.glow += (self.lead - self.glow) * secs / self.lag;
+        let wind = 0.018 * d.fan as f32 / 100.0 * (self.temp - Self::ROOM);
+        let through = self.temp - self.walls;
+        self.temp += (self.power * self.glow - 0.02 * through - wind) * secs;
+        self.walls += (0.009 * through - 0.0003 * (self.walls - Self::ROOM)) * secs;
     }
 }
 
@@ -209,30 +243,53 @@ mod tests {
         }
     }
 
-    #[test]
-    fn follows_a_solder_curve() {
-        let mut r = Rig::new();
-        let (mut worst, mut top) = (0, 0);
+    /// The peak, how far it was off before then, how often the fan started and
+    /// the slowest it turned.
+    fn solder(r: &mut Rig) -> (i32, i32, i32, u8) {
+        let (mut worst, mut top, mut starts, mut slowest) = (0, 0, 0, 100);
         for i in 0..390 * 4 {
             let s = i / 4;
             let p = Plan { aim: curve(s), next: curve(s + 10), peak: 2450 };
+            let was = r.drive.fan;
             let t = r.step(Some(p)).unwrap();
             top = top.max(t);
             if (60..260).contains(&s) {
                 worst = worst.max((t - curve(s)).abs());
+                assert!(r.drive.fan == 0 || s >= 250, "at {s} s");
+            }
+            starts += (was == 0 && r.drive.fan > 0) as i32;
+            if r.drive.fan > 0 {
+                slowest = slowest.min(r.drive.fan);
+                assert_eq!(r.drive.heat, 0);
             }
         }
-        assert!((2380..2520).contains(&top), "peak {top}");
-        assert!(worst < 150, "off by {worst}");
+        (top, worst, starts, slowest)
     }
 
     #[test]
-    fn the_fan_rests_unless_it_can_turn() {
+    fn follows_a_solder_curve_on_ovens_strong_and_weak() {
+        // The first two are at full heat for the whole climb to the peak.
+        for (power, lag, most) in [(3.2, 27.0, 200), (3.8, 38.0, 180), (4.5, 27.0, 60), (4.0, 10.0, 60)] {
+            let mut r = Rig::new();
+            (r.oven.power, r.oven.lag) = (power, lag);
+            let (top, worst, starts, slowest) = solder(&mut r);
+            assert!((2350..2510).contains(&top), "{power} {lag}: peak {top}");
+            assert!(worst < most, "{power} {lag}: off by {worst}");
+            assert!((1..8).contains(&starts) && slowest >= 40, "{power} {lag}: {starts} starts, {slowest}%");
+        }
+    }
+
+    #[test]
+    fn the_fan_rests_or_turns_properly() {
         let plan = |aim| Some(Plan { aim, next: aim, peak: 1000 });
-        let fan = |temp, min| Heat::new().step([temp, temp], plan(1000), min).unwrap().fan;
-        assert_eq!((fan(900, 3), fan(1010, 3)), (0, 0));
-        assert_eq!((fan(900, 20), fan(1010, 20)), (20, 20));
-        assert_eq!((fan(1050, 0), fan(1200, 0)), (40, 100));
+        let fan = |temp, min| {
+            let mut h = Heat::new();
+            [(); 6].map(|_| h.step([temp, temp], plan(1000), min).unwrap().fan)
+        };
+        assert_eq!((fan(900, 3), fan(1030, 3)), ([0; 6], [0; 6]));
+        assert_eq!(fan(1060, 3), [100, 100, 100, 100, 72, 72]);
+        assert_eq!(fan(1200, 0), [100; 6]);
+        assert_eq!((fan(900, 20)[5], fan(900, 60)[5]), (40, 60));
     }
 
     #[test]

@@ -26,6 +26,9 @@ struct Ring {
 static mut IN: Ring = Ring { from: AtomicU32::new(0), to: AtomicU32::new(0), bytes: [0; RING] };
 
 static HEAT: AtomicU32 = AtomicU32::new(0);
+/// Ticks of this window that the heater is on for, and what rounding left over.
+static HEAT_ON: AtomicU32 = AtomicU32::new(0);
+static HEAT_OWED: AtomicU32 = AtomicU32::new(0);
 static FAN_ON: AtomicU32 = AtomicU32::new(0);
 static FAN_OWED: AtomicU32 = AtomicU32::new(0);
 static LEFT: AtomicU32 = AtomicU32::new(0);
@@ -128,7 +131,13 @@ fn tick() {
     PHASE.store(phase, Relaxed);
     let left = LEFT.load(Relaxed);
     LEFT.store(left.saturating_sub(1), Relaxed);
-    let on = left > 0 && phase * 100 < HEAT.load(Relaxed) * WINDOW;
+    let heat = HEAT.load(Relaxed);
+    if phase == 0 {
+        let owed = HEAT_OWED.load(Relaxed) + heat * WINDOW;
+        HEAT_ON.store(owed / 100, Relaxed);
+        HEAT_OWED.store(owed % 100, Relaxed);
+    }
+    let on = left > 0 && heat > 0 && phase < HEAT_ON.load(Relaxed);
     put(if on { CLR0 } else { SET0 }, HEATER);
     if left == 0 {
         put(SET0, FAN)
