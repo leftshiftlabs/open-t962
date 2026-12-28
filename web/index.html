@@ -59,7 +59,9 @@ label > input, label > select, label > textarea { margin-top: 4px; font-size: 16
 .list { border-top: 1px solid var(--line) }
 .row { display: grid; align-items: center; gap: 6px 18px; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none }
 .prow { grid-template-columns: 116px minmax(0, 1fr) auto auto }
-.rrow { grid-template-columns: minmax(0, 1fr) auto auto }
+.rrow { grid-template-columns: minmax(0, 1fr) auto auto auto } .rrow a { color: inherit; text-decoration: none } .rrow a:hover strong { text-decoration: underline }
+.power { display: block; width: 100%; height: 84px; margin-top: 6px } .power text { fill: var(--soft); font-size: 13px }
+.key .heat i { border: 0; height: 12px; background: var(--act); opacity: .35; vertical-align: -1px } .key .fan i { border-top: 2px solid var(--soft) }
 .row strong { display: block }
 .row svg { display: block; width: 116px; height: 44px }
 a.row:hover strong { text-decoration: underline }
@@ -123,6 +125,7 @@ summary { cursor: pointer; padding: 10px 0; color: var(--act); font-weight: 700 
   .pick { grid-template-columns: 22px minmax(0, 1fr) auto } .pick svg { display: none }
   .over { left: 16px; right: 16px } .plot { height: 260px } .fields { grid-template-columns: 1fr }
   .go .big { flex: 1 }
+  .rrow { grid-template-columns: minmax(0, 1fr) auto } .rrow > button { grid-area: 1 / 2 } .rrow > .mark { grid-column: 1 / -1 }
   .set { grid-template-columns: minmax(0, 1fr) } .set nav { display: grid; grid-template-columns: 1fr 1fr }
   .copy { flex-direction: column; padding: 6px 14px 14px } .copy pre { flex: none; width: 100% }
 }
@@ -205,7 +208,7 @@ function stage(el, plan, live) {
 const spark = t => { const m = Math.max(...t), n = t.length - 1; return `<svg viewBox="0 0 116 44" aria-hidden="true"><path d="M${t.map((v, i) => `${(i / n * 114 + 1).toFixed(1)} ${(42 - (v - 20) / (m - 20) * 38).toFixed(1)}`).join("L")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>` };
 
 /* Planned against measured, with the paste's limits behind. */
-function plot(el, { plan, samples, step, melts, limits, drag }) {
+function plot(el, { plan, samples, step, melts, limits, drag, more }) {
   el.innerHTML = `<svg class="plot" role="img" aria-label="Temperature over time"></svg><div class="key">${plan?.length ? '<span class="planned"><i></i>Planned</span>' : ""}${samples ? "<span><i></i>Measured</span>" : ""}${limits ? '<span class="window"><i></i>Allowed peak</span>' : ""}</div>`;
   const svg = el.firstChild;
   const draw = () => {
@@ -232,6 +235,7 @@ function plot(el, { plan, samples, step, melts, limits, drag }) {
       const T = held >= 0 ? held * 10 : t, says = [clock(T)];
       if (plan?.length && T <= (plan.length - 1) * 10) says.push(`planned ${deg(at(plan, 10, T))} ${unit()}`);
       if (samples?.length && T <= (samples.length - 1) * step) says.push(`measured ${F ? deg(at(samples, step, T)) : at(samples, step, T).toFixed(1)} ${unit()}`);
+      if (more && T <= (samples.length - 1) * step) says.push(...more(Math.round(T / step)));
       cross.innerHTML = `<path d="M${X(T)} 10V${H - B}" stroke="var(--soft)"/>`;
       tip.hidden = false; tip.textContent = says.join(", "); tip.style.top = "14px";
       tip.style.left = Math.min(X(T) + 26, el.clientWidth - tip.offsetWidth - 8) + "px";
@@ -288,7 +292,7 @@ const pages = {
       }
       const live = on && run?.samples.length ? { temps: run.samples.map(t => t / 10), step: run.step, t: (run.samples.length - 1) * run.step } : null;
       const key = [on, live?.t, chosen, $("stage").clientWidth].join();
-      if (key !== drawn) { drawn = key; stage($("stage"), live ? run.planned.length ? run.planned : null : on ? null : p?.temps, live) }
+      if (key !== drawn) { drawn = key; stage($("stage"), live ? status.activity === "reflow" && run.planned.length ? run.planned : null : on ? null : p?.temps, live) }
       if (last && !on && s.online) { const id = last; last = 0; if (s.activity !== "fault") location.hash = "runs/" + id } else if (on) last = s.run?.id || 0;
     };
     const size = new ResizeObserver(tick); size.observe($("stage"));
@@ -314,7 +318,10 @@ const pages = {
     const runs = await api("GET", "/runs");
     const when = r => r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : `Run ${r.id}`;
     const ends = { finished: "Finished", stopped: "Stopped", fault: "Fault", lost: "Lost contact" };
-    main.innerHTML = `<div class="head"><h1>Runs</h1></div>${runs.length ? `<div class="list">${runs.map(r => `<a class="row rrow" href="#runs/${r.id}"><span><strong>${esc(words(r.name))}</strong><span class="soft small">${when(r)}${r.notes ? ", " + esc(r.notes) : ""}</span></span><span>${ends[r.result]}, ${clock(r.seconds)}</span>${r.report ? score(r.report) : "<span></span>"}</a>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
+    main.innerHTML = `<div class="head"><h1>Runs</h1>${runs.length > 1 ? '<button class="plain" id="all">Delete all</button>' : ""}</div>${runs.length ? `<div class="list">${runs.map(r => `<div class="row rrow"><a href="#runs/${r.id}"><strong>${esc(words(r.name))}</strong><span class="soft small">${when(r)}${r.notes ? ", " + esc(r.notes) : ""}</span></a><span>${ends[r.result]}, ${clock(r.seconds)}</span>${r.report ? score(r.report) : "<span></span>"}<button class="plain" data-del="${r.id}" aria-label="Delete ${esc(words(r.name))}, ${when(r)}">Delete</button></div>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
+    const gone = async ids => { for (const id of ids) await api("DELETE", `/runs/${id}`); say(ids.length > 1 ? "Runs deleted" : "Run deleted"); await route() };
+    main.querySelectorAll("[data-del]").forEach(b => sure(b, "Delete it", () => gone([b.dataset.del])));
+    if ($("all")) sure($("all"), `Delete all ${runs.length}`, () => gone(runs.map(r => r.id)));
   },
 
   async settings() {
@@ -486,10 +493,24 @@ function editPaste(id) {
   if (old) sure($("del"), "Delete it", async () => { await api("DELETE", `/pastes/${p.id}`); say("Paste deleted"); location.hash = "pastes" });
 }
 
+const follow = ({ tracking: t, name }, bake = name.startsWith("Bake at ")) => t ? `<p style="padding-top:14px">${bake ? "Once hot" : "Until the solder should have set"}, the oven was <b>${rate(t.average)} ${unit()}</b> from the plan on average. At worst it was ${rate(Math.abs(t.worst))} ${unit()} too ${t.worst < 0 ? "cold" : "hot"}, at ${clock(t.at)}.</p>` : "";
+
+/* Heater and fan under the curve, on the same time scale. */
+function power(el, r) {
+  el.innerHTML = `<svg class="power" role="img" aria-label="Heater and fan power over time"></svg><div class="key"><span class="heat"><i></i>Heater</span><span class="fan"><i></i>Fan</span></div>`;
+  const svg = el.firstChild, draw = () => {
+    const W = svg.clientWidth, L = 52, H = 78, total = Math.max((r.planned.length - 1) * 10, (r.samples.length - 1) * r.step, 60);
+    const X = i => (L + i * r.step / total * (W - L - 8)).toFixed(1), Y = v => (H - v / 100 * (H - 12)).toFixed(1), line = a => a.map((v, i) => `${X(i)} ${Y(v)}`).join("L");
+    svg.innerHTML = [0, 100].map(v => `<path d="M${L} ${Y(v)}H${W - 8}" stroke="var(--line)"/><text x="${L - 8}" y="${+Y(v) + 4}" text-anchor="end">${v}${v ? "%" : ""}</text>`).join("") + `<path d="M${X(0)} ${H}L${line(r.heat)}L${X(r.heat.length - 1)} ${H}Z" fill="var(--act)" opacity=".35"/><path d="M${line(r.fan)}" fill="none" stroke="var(--soft)" stroke-width="2"/>`;
+  };
+  draw(); new ResizeObserver(() => { if (svg.isConnected && svg.clientWidth) draw() }).observe(el);
+}
+
 async function showRun(id) {
   const r = await api("GET", `/runs/${id}`), ends = { finished: "Finished", stopped: "Stopped before the end", fault: "Ended by a fault", lost: "Lost contact with the oven", running: "Running" };
-  main.innerHTML = `<div class="head"><div><h1>${esc(words(r.name))}</h1><p class="soft">${r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet" id="plot"></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
-  plot($("plot"), { plan: r.planned, samples: r.samples.map(t => t / 10), step: r.step, melts: r.paste?.meltsAt, limits: r.paste?.limits });
+  main.innerHTML = `<div class="head"><div><h1>${esc(words(r.name))}</h1><p class="soft">${r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet"><div id="plot" style="position:relative"></div><div id="power"></div></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}${follow(r)}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
+  plot($("plot"), { plan: r.planned, samples: r.samples.map(t => t / 10), step: r.step, melts: r.paste?.meltsAt, limits: r.paste?.limits, more: r.left.length ? i => [`left ${tenth(F ? r.left[i] * .18 + 32 : r.left[i] / 10)}, right ${tenth(F ? r.right[i] * .18 + 32 : r.right[i] / 10)}`, `heater ${r.heat[i]}%`, `fan ${r.fan[i]}%`] : null });
+  if (r.heat.length > 1) power($("power"), r);
   $("csv").onclick = attempt(async () => { const a = document.createElement("a"); a.href = URL.createObjectURL(await api("GET", `/runs/${r.id}.csv`)); a.download = `run-${r.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000) });
   $("note").onsubmit = attempt(async e => { await api("PATCH", `/runs/${r.id}`, { notes: e.target.notes.value }); say("Note saved") });
   sure($("del"), "Delete it", async () => { await api("DELETE", `/runs/${r.id}`); say("Run deleted"); location.hash = "runs" });

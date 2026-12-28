@@ -117,7 +117,7 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 1. A **paste** holds the limits from its data sheet: melting point, fastest heating and cooling, soak temperatures and time, time above melting, and peak.
 2. A **profile** is built for a paste from eight numbers (heating rates, soak, peak, hold, cooling), or drawn by hand. The oven follows a point every 10 seconds.
 3. Each profile and each finished run gets a **process window index**. Each measurement is scored by how far it sits from the middle of its window: 0 is the middle, 100 is the limit. The worst one is the result.
-4. Every **run** is recorded with its paste, plan, measured curve, result and a note, and exports as CSV. The last 30 are kept. The run in progress is saved every 30 seconds, so it carries on if the Wi-Fi board restarts.
+4. Every **run** and bake is recorded with its paste, target, result and a note. Every 2 seconds, or 4 or more on long ones, the record has the temperature, each sensor, the heater and the fan. The page plots them, says how closely the oven followed the plan, and exports a CSV. Assistants read the same with `get_run`. Runs can be deleted one at a time or all together. The last 30 are kept. The run in progress is saved every 30 seconds, so it carries on if the Wi-Fi board restarts.
 
 Starter pastes: SAC305, 63/37 and SnBi. The first two use published data sheet limits, except the cooling limit for 63/37. SnBi uses typical values. Heating and cooling rates are measured over 10 seconds.
 

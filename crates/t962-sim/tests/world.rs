@@ -77,7 +77,45 @@ fn a_profile_started_from_the_web_runs_and_leaves_a_record() {
     assert!((230.0..249.0).contains(&peak), "{r}");
     let csv = w.serve(&request("GET", "/api/v1/runs/1.csv", b""));
     let Body::Bytes(b) = csv.body else { panic!() };
-    assert!(String::from_utf8(b).unwrap().starts_with("seconds,planned,measured\n0,25.0,"));
+    assert!(String::from_utf8(b).unwrap().starts_with("seconds,planned,measured,left,right,heat,fan\n0,25.0,"));
+    let r = get(&mut w, "/runs/1");
+    let n = r["samples"].as_array().unwrap().len();
+    for k in ["left", "right", "heat", "fan"] {
+        assert_eq!(r[k].as_array().unwrap().len(), n, "{k}");
+    }
+    assert!(r["heat"].as_array().unwrap().iter().any(|h| h.as_u64() > Some(50)));
+    assert!(r["tracking"]["average"].as_f64().unwrap() < 20.0, "{}", r["tracking"]);
+}
+
+#[test]
+fn a_bake_records_its_target_and_every_run_can_go() {
+    let mut w = world();
+    assert_eq!(call(&mut w, "POST", "/bake", json!({"temp": 100, "minutes": 3})).0, 202);
+    run(&mut w, 1000);
+    for _ in 0..2000 {
+        w.step(20, 100)
+    }
+    assert_eq!(call(&mut w, "DELETE", "/runs/current", Value::Null).0, 409);
+    call(&mut w, "POST", "/stop", Value::Null);
+    run(&mut w, 1000);
+    let r = get(&mut w, "/runs/1");
+    assert!(r["planned"].as_array().unwrap().iter().all(|t| t == 100) && r["planned"].as_array().unwrap().len() > 3);
+    assert!(r["tracking"]["worst"].as_f64().unwrap().abs() < 15.0, "{}", r["tracking"]);
+    w.restart_board();
+    run(&mut w, 3000);
+    assert_eq!(get(&mut w, "/runs/1"), r);
+    assert_eq!(call(&mut w, "DELETE", "/runs/1", Value::Null).0, 200);
+    run(&mut w, 100);
+    w.restart_board();
+    run(&mut w, 3000);
+    assert_eq!(get(&mut w, "/runs"), json!([]));
+}
+
+#[test]
+fn runs_stored_as_json_still_load() {
+    let mut h = Hub::new(|| 7);
+    h.load("run/3", br#"{"id":3,"name":"SAC305","started":5,"planned":[25,50],"step":2,"samples":[250,260],"result":"finished"}"#);
+    assert_eq!((h.runs.len(), h.runs[0].samples.len(), h.runs[0].heat.len()), (1, 2, 0));
 }
 
 #[test]

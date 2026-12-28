@@ -9,6 +9,8 @@ use t962_link::{
 
 const SAMPLES: usize = 300;
 const RUNS: usize = 30;
+/// The first byte of a stored run.
+const RECORD: u8 = 1;
 /// Seconds between writes of the run in progress, so a restart doesn't lose it.
 const KEEP: usize = 30;
 /// How long the oven may be silent before its run counts as over.
@@ -64,6 +66,18 @@ pub struct Run {
     pub step: u16,
     /// Tenths of a degree.
     pub samples: Vec<i16>,
+    /// How far each sensor was from that. The left one read this many fifths of
+    /// a degree more, and the right one that many less.
+    #[serde(default)]
+    pub apart: Vec<i8>,
+    /// Percent, on average since the sample before.
+    #[serde(default)]
+    pub heat: Vec<u8>,
+    #[serde(default)]
+    pub fan: Vec<u8>,
+    /// What a bake was set to. Runs of a profile have `planned`.
+    #[serde(default)]
+    pub bake: Option<u16>,
     /// `finished`, `stopped`, `fault`, or `running`.
     pub result: String,
     #[serde(default)]
@@ -107,6 +121,11 @@ pub struct Hub {
     was_alive: bool,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
+    /// Heat and fan added up since the last sample, and how many times.
+    power: [u32; 3],
+    /// Why the board last started, and the memory it has left.
+    pub reset: String,
+    pub free: u32,
 }
 
 impl Hub {
@@ -143,6 +162,9 @@ impl Hub {
             updates: Updates::default(),
             was_alive: false,
             heated: 0,
+            power: [0; 3],
+            reset: String::new(),
+            free: 0,
         }
     }
 
@@ -169,7 +191,14 @@ impl Hub {
             Some(("profile", _)) => {
                 put(&mut self.profiles, |p| p.id, serde_json::from_slice(value).ok())
             }
-            Some(("run", _)) => put(&mut self.runs, |r| r.id, serde_json::from_slice(value).ok()),
+            Some(("run", _)) => {
+                // Until 0.2.2 these were JSON.
+                let run = match value.split_first() {
+                    Some((&RECORD, v)) => postcard::from_bytes(v).ok(),
+                    _ => serde_json::from_slice(value).ok(),
+                };
+                put(&mut self.runs, |r| r.id, run)
+            }
             _ if key == "password" => {
                 // An empty record means password mode was switched off.
                 self.password = String::from_utf8(value.to_vec()).ok().filter(|p| !p.is_empty());
@@ -221,6 +250,13 @@ impl Hub {
                 None if kind != "run" => Some(Vec::new()),
                 None => None,
             },
+        })
+    }
+
+    pub(crate) fn keep_run(&mut self, r: &Run) {
+        self.changes.push(Change {
+            key: format!("run/{}", r.id),
+            value: postcard::to_extend(r, Vec::from([RECORD])).ok(),
         })
     }
 
@@ -430,10 +466,10 @@ impl Hub {
                     .find(|p| Some(p.id) == profile)
                     .and_then(|p| self.pastes.iter().find(|q| Some(q.id) == p.paste))
                     .cloned();
-                self.begin(c.name.as_str().into(), profile, paste, c.temps.to_vec());
+                self.begin(c.name.as_str().into(), profile, paste, c.temps.to_vec(), None);
             }
             FromOven::BakeStarted { temp, .. } => {
-                self.begin(format!("Bake at {temp} °C"), None, None, Vec::new())
+                self.begin(format!("Bake at {temp} °C"), None, None, Vec::new(), Some(temp))
             }
             FromOven::Ended(e) => self.end_run(match e {
                 End::Finished => "finished",
@@ -569,7 +605,7 @@ impl Hub {
             && self.oven_alive()
     }
 
-    fn begin(&mut self, name: String, profile: Option<u32>, paste: Option<Paste>, planned: Vec<u16>) {
+    fn begin(&mut self, name: String, profile: Option<u32>, paste: Option<Paste>, planned: Vec<u16>, bake: Option<u16>) {
         let known = |r: &Run| r.name == name && r.planned == planned && (self.heating() || r.samples.len() < 5);
         if self.current.as_ref().is_some_and(known) {
             return;
@@ -581,6 +617,7 @@ impl Hub {
         self.end_run("lost");
         self.refusal = None;
         self.heated = self.now;
+        self.power = [0; 3];
         let last = self.runs.iter().map(|r| r.id).max().unwrap_or(0);
         self.current = Some(Run {
             id: last + 1,
@@ -591,6 +628,10 @@ impl Hub {
             planned,
             step: 2,
             samples: Vec::new(),
+            apart: Vec::new(),
+            heat: Vec::new(),
+            fan: Vec::new(),
+            bake,
             result: "running".into(),
             notes: String::new(),
         });
@@ -600,28 +641,37 @@ impl Hub {
         let Some(r) = &mut self.current else {
             return;
         };
-        let due = (self.status.ran / r.step) as usize;
+        let s = &self.status;
+        for (sum, v) in self.power.iter_mut().zip([s.heat as u32, s.fan as u32, 1]) {
+            *sum += v
+        }
+        let [heat, fan] = [self.power[0], self.power[1]].map(|p| (p / self.power[2]) as u8);
+        let apart = ((s.left10 as i32 - s.right10 as i32) / 4).clamp(-128, 127) as i8;
+        let due = (s.ran / r.step) as usize;
         let had = r.samples.len();
         // Joins up what was missed while the board restarted.
         let from = r.samples.last().map_or(self.status.temp10, |&t| t) as i32;
         let (rise, gap) = (self.status.temp10 as i32 - from, (due + 1).saturating_sub(had) as i32);
         while r.samples.len() <= due {
             if r.samples.len() == SAMPLES {
-                let mut i = 0;
-                r.samples.retain(|_| {
-                    i += 1;
-                    i % 2 == 1
-                });
+                halve(&mut r.samples);
+                halve(&mut r.apart);
+                halve(&mut r.heat);
+                halve(&mut r.fan);
                 r.step *= 2;
                 return;
             }
             let n = (r.samples.len() - had) as i32 + 1;
-            r.samples.push((from + rise * n / gap) as i16)
+            r.samples.push((from + rise * n / gap) as i16);
+            r.apart.push(apart);
+            r.heat.push(heat);
+            r.fan.push(fan);
+            self.power = [0; 3]
         }
         let every = KEEP / r.step as usize;
         if had / every < r.samples.len() / every {
             let r = r.clone();
-            self.keep("run", r.id, Some(&r))
+            self.keep_run(&r)
         }
     }
 
@@ -630,7 +680,11 @@ impl Hub {
             return;
         };
         r.result = result.into();
-        self.keep("run", r.id, Some(&r));
+        r.samples.shrink_to_fit();
+        r.apart.shrink_to_fit();
+        r.heat.shrink_to_fit();
+        r.fan.shrink_to_fit();
+        self.keep_run(&r);
         self.runs.push(r);
         if self.runs.len() > RUNS {
             let old = self.runs.remove(0);
@@ -646,4 +700,13 @@ impl Hub {
     pub fn online(&self) -> bool {
         self.net.state == NetState::Online
     }
+}
+
+/// Drops every second one.
+fn halve<T>(v: &mut Vec<T>) {
+    let mut keep = false;
+    v.retain(|_| {
+        keep = !keep;
+        keep
+    })
 }

@@ -1,6 +1,6 @@
-use crate::hub::Hub;
+use crate::hub::{Hub, Run};
 use crate::{Paste, Profile, plan, report};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use serde_json::{Value, json};
 use t962_link::{Activity, Fault, NetState, Refusal, ToOven, UNIT};
@@ -423,14 +423,22 @@ impl Hub {
                 };
                 match r.method {
                     "GET" if csv.is_some() => {
-                        let mut t = String::from("seconds,planned,measured\n");
+                        let mut t = String::from("seconds,planned,measured,left,right,heat,fan\n");
+                        let plan = plan_of(run);
+                        let [left, right] = sides(run);
                         for (i, s) in run.samples.iter().enumerate() {
                             let secs = i * run.step as usize;
                             let _ = write!(t, "{secs},");
-                            if let Some(p) = planned(&run.planned, secs) {
+                            if let Some(p) = planned(&plan, secs) {
                                 let _ = write!(t, "{p:.1}");
                             }
-                            let _ = writeln!(t, ",{:.1}", *s as f32 / 10.0);
+                            let _ = write!(t, ",{:.1}", *s as f32 / 10.0);
+                            let _ = match (left.get(i), right.get(i), run.heat.get(i), run.fan.get(i)) {
+                                (Some(l), Some(r), Some(h), Some(f)) => {
+                                    writeln!(t, ",{:.1},{:.1},{h},{f}", *l as f32 / 10.0, *r as f32 / 10.0)
+                                }
+                                _ => writeln!(t, ",,,,"),
+                            };
                         }
                         Ok(Response {
                             status: 200,
@@ -443,9 +451,32 @@ impl Hub {
                         })
                     }
                     "GET" => {
-                        let mut v = json!(run);
-                        v["report"] = json!(run.paste.as_ref().map(|p| run_report(run, p)));
-                        ok(v)
+                        // Straight to text, because the board has little memory.
+                        let [left, right] = sides(run);
+                        let v = RunView {
+                            id: run.id,
+                            name: &run.name,
+                            profile: run.profile,
+                            paste: run.paste.as_ref(),
+                            started: run.started,
+                            result: &run.result,
+                            notes: &run.notes,
+                            report: run.paste.as_ref().map(|p| run_report(run, p)),
+                            tracking: tracking(run),
+                            planned: plan_of(run),
+                            step: run.step,
+                            samples: &run.samples,
+                            left,
+                            right,
+                            heat: &run.heat,
+                            fan: &run.fan,
+                        };
+                        Ok(Response {
+                            status: 200,
+                            kind: JSON,
+                            body: Body::Bytes(serde_json::to_vec(&v).unwrap_or_default()),
+                            headers: Vec::new(),
+                        })
                     }
                     "PATCH" => {
                         let v: Value = parse(r)?;
@@ -457,7 +488,7 @@ impl Hub {
                         };
                         run.notes = n.into();
                         let run = run.clone();
-                        self.keep("run", run.id, Some(&run));
+                        self.keep_run(&run);
                         ok(json!({ "notes": run.notes }))
                     }
                     "DELETE" => {
@@ -465,7 +496,7 @@ impl Hub {
                             return no(409, "Wait for this run to end.");
                         };
                         let run = self.runs.remove(i);
-                        self.keep::<crate::hub::Run>("run", run.id, None);
+                        self.keep::<Run>("run", run.id, None);
                         ok(json!({ "deleted": run.id }))
                     }
                     _ => no(405, "That isn't possible here."),
@@ -654,11 +685,78 @@ impl Hub {
             "total": s.total,
             "heat": s.heat,
             "fan": s.fan,
+            "board": { "up": self.now / 1000, "started": self.reset, "free": self.free },
             "run": self.current.as_ref().map(|r| json!({
                 "id": r.id, "name": r.name, "profile": r.profile,
             })),
         })
     }
+}
+
+#[derive(serde::Serialize)]
+struct RunView<'a> {
+    id: u32,
+    name: &'a str,
+    profile: Option<u32>,
+    paste: Option<&'a Paste>,
+    started: u64,
+    result: &'a str,
+    notes: &'a str,
+    report: Option<crate::Report>,
+    tracking: Option<Tracking>,
+    planned: Vec<u16>,
+    step: u16,
+    samples: &'a [i16],
+    left: Vec<i16>,
+    right: Vec<i16>,
+    heat: &'a [u8],
+    fan: &'a [u8],
+}
+
+/// How far the oven was from the plan, in degrees.
+#[derive(serde::Serialize)]
+struct Tracking {
+    average: f32,
+    worst: f32,
+    at: usize,
+}
+
+/// A bake counts from when it first gets close. A profile counts until its plan
+/// is below melting again, or past its peak when there's no paste, because how
+/// the oven cools after that doesn't matter to the joints.
+fn tracking(r: &Run) -> Option<Tracking> {
+    let mut plan = plan_of(r);
+    if r.bake.is_none() {
+        let peak = *plan.iter().max()?;
+        let set = r.paste.as_ref().map_or(peak, |p| (p.melts_at as u16).min(peak));
+        plan.truncate(plan.iter().rposition(|&t| t >= set)? + 1);
+    }
+    let off = r.samples.iter().enumerate().filter_map(|(i, &t)| {
+        let secs = i * r.step as usize;
+        planned(&plan, secs).map(|p| (secs, t as f32 / 10.0 - p))
+    });
+    let (mut n, mut sum, mut worst) = (0, 0.0, (0, 0.0));
+    for (secs, d) in off.skip_while(|(_, d)| r.bake.is_some() && *d < -2.0) {
+        let size = if d < 0.0 { -d } else { d };
+        n += 1;
+        sum += size;
+        if size > if worst.1 < 0.0 { -worst.1 } else { worst.1 } {
+            worst = (secs, d)
+        }
+    }
+    let tenth = |v: f32| (v * 10.0 + if v < 0.0 { -0.5 } else { 0.5 }) as i32 as f32 / 10.0;
+    (n > 0).then(|| Tracking { average: tenth(sum / n as f32), worst: tenth(worst.1), at: worst.0 })
+}
+
+fn plan_of(r: &Run) -> Vec<u16> {
+    match r.bake {
+        Some(t) => vec![t; (r.samples.len() * r.step as usize).div_ceil(10) + 1],
+        None => r.planned.clone(),
+    }
+}
+
+fn sides(r: &Run) -> [Vec<i16>; 2] {
+    [2, -2].map(|k| r.samples.iter().zip(&r.apart).map(|(&t, &a)| t + a as i16 * k).collect())
 }
 
 fn planned(temps: &[u16], secs: usize) -> Option<f32> {
@@ -668,7 +766,7 @@ fn planned(temps: &[u16], secs: usize) -> Option<f32> {
     Some(a + (b - a) * (secs % 10) as f32 / 10.0)
 }
 
-fn run_report(r: &crate::hub::Run, paste: &Paste) -> crate::Report {
+fn run_report(r: &Run, paste: &Paste) -> crate::Report {
     let t: Vec<f64> = r.samples.iter().map(|&t| t as f64 / 10.0).collect();
     report(&t, r.step as f64, paste)
 }

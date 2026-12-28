@@ -17,7 +17,7 @@ mod radio;
 mod update;
 mod web;
 
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
 
 use embassy_executor::Spawner;
@@ -64,7 +64,10 @@ pub fn now() -> u32 {
 
 /// Writes what changed to flash.
 pub fn save(board: &Board) {
-    let changes = board.hub.borrow_mut().changes();
+    let mut hub = board.hub.borrow_mut();
+    hub.free = esp_alloc::HEAP.free() as u32;
+    let changes = hub.changes();
+    drop(hub);
     for c in changes {
         board.disk.borrow_mut().save(c)
     }
@@ -81,9 +84,51 @@ pub async fn restart(board: &Board) -> ! {
     esp_hal::system::software_reset()
 }
 
+/// Where the last panic was, kept through the restart it causes.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut PANIC: [u8; 128] = [0; 128];
+const PANICKED: u8 = 0xA5;
+
+/// Why the board started.
+fn why() -> String {
+    use esp_hal::rtc_cntl::SocResetReason::*;
+    let kept = &raw mut PANIC;
+    // SAFETY: nothing else uses it until there is a panic.
+    let was = unsafe { core::mem::replace(&mut *kept, [0; 128]) };
+    let text = was.get(2..2 + was[1] as usize).and_then(|t| core::str::from_utf8(t).ok());
+    match (esp_hal::system::reset_reason(), text) {
+        (Some(ChipPowerOn), _) => "power".into(),
+        (_, Some(t)) if was[0] == PANICKED => format!("panic at {t}"),
+        (Some(SysBrownOut | CorePwrGlitch), _) => "power dipped".into(),
+        (Some(CoreSw | CpuSw), _) => "restarted itself".into(),
+        (Some(r), _) => format!("{r:?}"),
+        (None, _) => "unknown".into(),
+    }
+}
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     println!("{info}");
+    if let Some(l) = info.location() {
+        let kept = &raw mut PANIC;
+        // SAFETY: the board restarts right after this.
+        let kept = unsafe { &mut *kept };
+        let file = l.file().as_bytes();
+        let file = &file[file.len().saturating_sub(100)..];
+        let mut line = [0; 11];
+        let (mut n, mut at) = (l.line(), line.len());
+        while n > 0 {
+            at -= 1;
+            line[at] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        at -= 1;
+        line[at] = b':';
+        kept[2..2 + file.len()].copy_from_slice(file);
+        kept[2 + file.len()..][..line.len() - at].copy_from_slice(&line[at..]);
+        kept[1] = (file.len() + line.len() - at) as u8;
+        kept[0] = PANICKED;
+    }
     esp_hal::delay::Delay::new().delay_millis(200);
     esp_hal::system::software_reset()
 }
@@ -108,6 +153,7 @@ async fn main(spawner: Spawner) {
     let mut hub = Hub::new(|| Rng::new().random());
     disk.load(|k, v| hub.load(k, v));
     hub.updates.running = disk.running;
+    hub.reset = why();
     hub.start();
     drop(entropy);
 

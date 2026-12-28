@@ -385,7 +385,9 @@ fn prompt(params: &Value) -> Result<String, Fail> {
         }
         "review_run" => format!(
             "Review {} on the reflow oven. Read it with list_runs and get_run. Tell me which checks passed, which didn't and why, \
-             comparing the measured curve with the plan. Suggest specific changes to the recipe, and test them with preview_profile. \
+             comparing the measured curve with the plan. Look at `tracking`, `heat` and `fan` to tell a plan that asks too much of the oven \
+             (heater at 100 and still behind) from one that is simply wrong for the paste, and at `left` and `right` for uneven heating. \
+             If there are earlier runs of the same profile, compare them. Suggest specific changes to the recipe, and test them with preview_profile. \
              Ask before saving anything, and don't start the oven.",
             arg("run").map_or("the latest run".into(), |r| format!("run {r}"))
         ),
