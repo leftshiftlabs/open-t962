@@ -477,11 +477,14 @@ impl App {
             if i > SETTINGS.len() {
                 if i == SETTINGS.len() + 1 {
                     if matches!(self.news, News::New(_)) {
-                        fb.text(&BOLD, "Update available", 5, y + 9, Left, true);
-                    } else {
-                        fb.text(&BOLD, "Firmware", 5, y + 9, Left, true);
-                        fb.text(&SMALL, Dots(self.version), 109, y + 9, Right, true);
+                        // This only just fits.
+                        fb.text(&SMALL, "Firmware", 3, y + 9, Left, true);
+                        fb.text(&SMALL, "Update available", 114, y + 9, Right, true);
+                        fb.text(&SMALL, ">", 120, y + 9, Right, true);
+                        continue;
                     }
+                    fb.text(&BOLD, "Firmware", 5, y + 9, Left, true);
+                    fb.text(&SMALL, Dots(self.version), 109, y + 9, Right, true);
                     fb.text(&BOLD, ">", 118, y + 9, Right, true);
                     continue;
                 }
