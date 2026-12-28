@@ -444,7 +444,8 @@ impl App {
         };
         climbing(fb, sun);
         if !oven {
-            stars(fb, self.now, 24, 9)
+            stars(fb, self.now, 24, 9);
+            fb.rect(0, 0, 84, 24, false)
         }
         fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
         if let Some((step, steps, _)) = self.step {
