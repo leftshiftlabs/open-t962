@@ -15,7 +15,7 @@ The T-962 is a cheap infrared oven for soldering circuit boards. The hardware is
 open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP32-S3 board puts the oven on your Wi-Fi with a web page, an API and one-button updates.
 
 > [!WARNING]
-> **This is new, and it controls a mains heater.** It has soldered a board on a real oven, but only one oven has run it, and only a few times. A full tray came out with some of the solder not melted. Try your curve on a scrap board first, and check the joints before you do more. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
+> **This is new, and it controls a mains heater.** It has soldered a board on a real oven, but only one oven has run it, and only a few times. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
 
 ## What you get
 
