@@ -159,7 +159,7 @@ cargo run --release -p t962-dev
 
 The ESP32 build needs `espflash` and [Rust for the ESP32](https://github.com/esp-rs/espup), installed with `espup install --name esp-t962`.
 
-[SPEC.md](SPEC.md) explains how it all works, and says what has been tested on real hardware and what hasn't. Every screen is in [docs/design.pen](docs/design.pen).
+[SPEC.md](SPEC.md) explains how it all works, and says what has been tested on real hardware and what hasn't. Every screen is in [docs/design.fig](docs/design.fig).
 
 ## Credits
 

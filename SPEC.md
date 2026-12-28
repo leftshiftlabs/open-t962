@@ -87,7 +87,7 @@ The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a 
 
 ## 4. Panel
 
-46 screens in `t962-ui`, all in [docs/design.pen](docs/design.pen) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the Pen file and the simulator show exactly what the oven will.
+52 screens in `t962-ui`, all in [docs/design.fig](docs/design.fig) and playable in [docs/simulator.html](docs/simulator.html). The code draws them, so the design file and the simulator show exactly what the oven will.
 
 **Keys** are drawn as small caps with their names, F1 to F4 and S, above what each one does, because the real keys are spread wider than the display. A key with no cap does nothing on that screen.
 
