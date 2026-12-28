@@ -4,7 +4,7 @@ use crate::scenes::*;
 use core::fmt::Write;
 use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
 use crate::typing::{ACTIONS, COLUMNS, Cell};
-use t962_link::{FromOven, NetState, PasswordKey, String};
+use t962_link::{FromOven, NetState, PasswordKey, String, climb};
 
 struct Ip([u8; 4]);
 impl core::fmt::Display for Ip {
@@ -433,37 +433,15 @@ impl App {
 
     pub(crate) fn updating(&self, fb: &mut Fb) {
         let (done, oven) = self.update;
-        stars(fb, self.now, 30, 20);
-        if oven {
-            // The bootloader takes over from here. It keeps this picture and
-            // can only draw the bar, so nothing else may depend on progress.
-            mountain(fb, &ridge(self.curve(0), 0, W, 28), 54);
-            fb.label(&BOLD, "Updating oven", 2, 10, Left);
-            fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
-            fb.rect(0, 55, W, 9, false);
-            fb.rect(0, 57, W, 6, true);
-            fb.rect(1, 58, W - 2, 4, false);
-            fb.rect(2, 59, done as i32 * 124 / 100, 2, true);
-            return;
-        }
-        let edge = done as i32 * 128 / 100;
-        let r = ridge(self.curve(0), 0, W, 30);
-        for x in edge..W {
-            let v = r[x as usize] as i32;
-            fb.shade(x, H - 1 - v, 34);
-        }
-        let mut full = Fb::new();
-        mountain(&mut full, &r, H);
-        for p in 0..8 {
-            for x in 0..edge as usize {
-                fb.px[p][x] |= full.px[p][x]
-            }
-        }
-        for y in H - 1 - r[edge.min(127) as usize] as i32 - 4..H {
-            fb.set(edge, y, true)
-        }
-        fb.label(&BOLD, "Updating Wi-Fi", 2, 10, Left);
+        climbing(fb, climb::place(done as u32, 100));
         fb.label(&SMALL, "Leave it plugged in", 2, 21, Left);
-        fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
+        if oven {
+            // The bootloader takes over from here and adds how far it is.
+            fb.label(&BOLD, "Updating oven", 2, 10, Left);
+        } else {
+            stars(fb, self.now, 24, 9);
+            fb.label(&BOLD, "Updating Wi-Fi", 2, 10, Left);
+            fb.label(&BOLD, format_args!("{done}%"), 126, 10, Right);
+        }
     }
 }

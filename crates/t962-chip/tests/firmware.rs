@@ -398,6 +398,64 @@ fn updates_itself_without_letting_go_of_the_heater() {
     assert_eq!(r.chip.bus.flash[ON_CHIP..][..HEADER], again);
 }
 
+/// The bootloader draws without fonts or a frame buffer. It has to match.
+#[test]
+fn the_bootloader_draws_the_same_picture_as_the_app() {
+    use t962_link::climb::place;
+    use t962_ui::gfx::{Align::*, BOLD, Fb, SMALL};
+    let wrong = |r: &Rig, words: [&str; 2], sun: i32, percent: Option<u32>| {
+        let mut fb = Fb::new();
+        t962_ui::climbing(&mut fb, sun);
+        fb.label(&BOLD, words[0], 2, 10, Left);
+        fb.label(&SMALL, words[1], 2, 21, Left);
+        if let Some(p) = percent {
+            fb.label(&BOLD, format_args!("{p}%"), 126, 10, Right);
+        }
+        let dots = (0..64 * 128).map(|i| (i % 128, i / 128));
+        dots.filter(|&(x, y)| (fb.px[y / 8][x] >> (y % 8) & 1 != 0) != r.chip.lit(x, y)).collect::<Vec<_>>()
+    };
+    let mut r = Rig::new();
+    r.ready();
+    let file = version([9, 8, 7]);
+    let len = (file.len() - HEADER) as u32;
+    r.flash(&file);
+    for part in 1..=6 {
+        // Between two pieces nothing is being drawn.
+        r.until(20_000, |r| r.hub.oven_update.is_some_and(|(_, done)| (len * part / 8..len).contains(&done)));
+        let closest = (0..60).map(|_| {
+            r.ms(1);
+            // The board may be a few pieces ahead of what is drawn.
+            let done = r.hub.oven_update.unwrap().1;
+            let ahead = (0..12).map(|i| {
+                let d = done + 512 - i * 256;
+                wrong(&r, ["Updating oven", "Leave it plugged in"], place(d, len), Some(d * 100 / len))
+            });
+            ahead.min_by_key(Vec::len).unwrap()
+        });
+        let closest = closest.min_by_key(Vec::len).unwrap();
+        r.picture(&format!("climb{part}"));
+        assert!(closest.is_empty(), "part {part}: {closest:?}");
+    }
+
+    // With no program and no board it says so, and the sun walks to and fro.
+    let mut flash = built("oven-flash.img");
+    flash[ON_CHIP..][..HEADER].fill(0xFF);
+    let mut r = Rig::with(&flash);
+    let mut suns = Vec::new();
+    for _ in 0..80 {
+        for _ in 0..203 {
+            r.chip.ms()
+        }
+        suns.extend((0..128).find(|&s| wrong(&r, ["Waiting", "for the Wi-Fi board"], s, None).is_empty()));
+        if suns.len() == 40 {
+            r.picture("waiting")
+        }
+    }
+    println!("sun at {suns:?}");
+    assert!(suns.len() > 60 && suns.iter().any(|s| *s < 12) && suns.iter().any(|s| *s > 115));
+    assert_eq!(r.chip.bus.heater_ms, 1);
+}
+
 #[test]
 fn an_update_finishes_after_a_power_cut() {
     for pages in [0, 1, 150] {

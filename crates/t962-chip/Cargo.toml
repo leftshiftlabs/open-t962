@@ -14,3 +14,4 @@ serde_json = "1"
 t962-link = { path = "../t962-link" }
 t962-portal = { path = "../t962-portal" }
 t962-sim = { path = "../t962-sim" }
+t962-ui = { path = "../t962-ui" }

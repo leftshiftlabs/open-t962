@@ -8,7 +8,7 @@
 #![no_main]
 
 use t962_link::image::Header;
-use t962_link::{FromBoot, Link, ToBoot, crc32};
+use t962_link::{FromBoot, Link, ToBoot, climb, crc32};
 use t962_oven::flash::{self, PAGE, Page};
 use t962_oven::*;
 
@@ -38,15 +38,54 @@ fn crashed_too_often() -> bool {
     count >= 3
 }
 
-fn bar(percent: u32) {
-    let edge = (percent * 124 / 100) as usize;
-    let b = |x| match x {
-        0 | 127 => 0x7E,
-        1 | 126 => 0x42,
-        x if x - 2 < edge => 0x5A,
-        _ => 0x42,
-    };
-    lcd::row(7, 0, (0..128).map(b))
+include!(concat!(env!("OUT_DIR"), "/pictures.rs"));
+
+/// The sun on its way up the mountain. While nothing arrives it walks to and fro.
+struct Scene {
+    sun: i32,
+    waiting: bool,
+}
+
+impl Scene {
+    fn new(waiting: bool) -> Self {
+        let s = Scene { sun: climb::place(0, 1), waiting };
+        s.columns(0, 0, 127);
+        for (page, w) in WORDS[waiting as usize].iter().enumerate() {
+            lcd::row(page, 0, w.iter().copied())
+        }
+        s
+    }
+
+    fn columns(&self, first_page: usize, from: i32, to: i32) {
+        for page in first_page..8 {
+            let b = |x| climb::column(&TOPS, x, self.sun).to_le_bytes()[page];
+            lcd::row(page, from.max(0) as usize, (from.max(0)..=to.min(127)).map(b))
+        }
+    }
+
+    fn walk(&mut self, to: i32) {
+        let from = core::mem::replace(&mut self.sun, to);
+        if from != to {
+            self.columns(climb::SKY / 8, from.min(to) - climb::REACH, from.max(to) + climb::REACH)
+        }
+    }
+
+    fn wait(&mut self) {
+        let t = now() / 64 % 238;
+        if self.waiting {
+            self.walk(climb::place(t.min(238 - t), 119))
+        }
+    }
+
+    fn show(&mut self, done: u32, of: u32) {
+        self.walk(climb::place(done, of));
+        let percent = (done * 100 / of) as usize;
+        for (page, row) in DIGITS.iter().enumerate() {
+            let digit = |d: usize| row[d * 6..].iter().take(6);
+            let tens = digit(percent / 10 % 10).map(|b| if percent > 9 { *b } else { 0 });
+            lcd::row(page, 107, tens.chain(digit(percent % 10).copied()).chain(row[60..].iter().copied()))
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -59,23 +98,18 @@ extern "C" fn main() -> ! {
         jump(APP)
     }
     lcd::init();
-    if !asked {
-        for page in 0..7 {
-            lcd::row(page, 0, core::iter::repeat_n(0, 128))
-        }
-    }
-    bar(0);
+    let mut scene = Scene::new(!asked);
     put(CRASHES, NO_CRASHES);
     let mut boot = count_start() ^ 0xB007;
 
     loop {
-        take_program(boot);
+        take_program(boot, &mut scene);
         boot = boot.wrapping_add(1);
     }
 }
 
 /// Returns to start over, and leaves by starting the new app.
-fn take_program(boot: u16) {
+fn take_program(boot: u16, scene: &mut Scene) {
     let mut link = Link::<FromBoot, ToBoot, 2>::new(boot);
     let mut out = |b: &[u8]| send(b);
     let mut taking: Option<(Header, u32)> = None;
@@ -83,6 +117,7 @@ fn take_program(boot: u16) {
     let _ = link.send(FromBoot::Bootloader);
     loop {
         feed();
+        scene.wait();
         link.poll(now(), &mut out);
         // Until a board answers there is nobody to ask, so ask again.
         if now().wrapping_sub(heard) > 5000 {
@@ -95,7 +130,7 @@ fn take_program(boot: u16) {
             ToBoot::UpdateBegin(h) if h.check().is_ok() => {
                 taking = Some((h, 0));
                 heard = now();
-                bar(0);
+                *scene = Scene::new(false);
             }
             ToBoot::UpdateChunk { at, data } => {
                 let Some((h, done)) = &mut taking else {
@@ -104,6 +139,10 @@ fn take_program(boot: u16) {
                 if at != *done || *done + data.len() as u32 > h.len || data.is_empty() {
                     continue;
                 }
+                *done += data.len() as u32;
+                // The board is silent until this is confirmed, so nothing it
+                // says is missed while drawing.
+                scene.show(*done, h.len);
                 // Confirm first: erasing takes longer than the board waits.
                 link.poll(now(), &mut out);
                 sent();
@@ -112,9 +151,7 @@ fn take_program(boot: u16) {
                 if store(APP + at, &page).is_err() {
                     return;
                 }
-                *done += data.len() as u32;
                 heard = now();
-                bar(*done * 100 / h.len);
                 if *done == h.len {
                     finish(h);
                     return;

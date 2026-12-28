@@ -1,8 +1,8 @@
 use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen, setting};
 use crate::gfx::{Align::*, *};
-use crate::profile::Curve;
+use crate::profile::{BUILTIN, Curve};
 use core::fmt::{self, Display, Formatter};
-use t962_link::{Fault, NetState, News, UNIT, Version};
+use t962_link::{Fault, climb, NetState, News, UNIT, Version};
 
 pub(crate) type Ridge = [i16; 128];
 
@@ -107,6 +107,21 @@ pub(crate) fn mountain(fb: &mut Fb, r: &Ridge, base: i32) {
             for y in base - v.max(p)..base - v.min(p) {
                 fb.set(x, y, true)
             }
+        }
+    }
+}
+
+/// The first row of an update's mountain in each column.
+pub fn tops() -> [u8; 128] {
+    ridge(Curve(BUILTIN[0].temps), 0, W, 27).map(|v| (H - v as i32) as u8)
+}
+
+/// The mountain with the sun at column `sun` on its way up.
+pub fn climbing(fb: &mut Fb, sun: i32) {
+    let tops = tops();
+    for x in 0..128 {
+        for (p, b) in climb::column(&tops, x, sun).to_le_bytes().into_iter().enumerate() {
+            fb.px[p][x as usize] = b
         }
     }
 }

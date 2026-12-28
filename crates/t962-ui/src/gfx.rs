@@ -1,5 +1,6 @@
 use core::convert::Infallible;
 use core::fmt::Display;
+use t962_link::climb::BAYER;
 use embedded_graphics_core::{pixelcolor::BinaryColor, prelude::*};
 use u8g2_fonts::{FontRenderer, fonts::*, types::*};
 
@@ -39,17 +40,6 @@ impl DrawTarget for Fb {
         Ok(())
     }
 }
-
-const BAYER: [[u8; 8]; 8] = [
-    [0, 32, 8, 40, 2, 34, 10, 42],
-    [48, 16, 56, 24, 50, 18, 58, 26],
-    [12, 44, 4, 36, 14, 46, 6, 38],
-    [60, 28, 52, 20, 62, 30, 54, 22],
-    [3, 35, 11, 43, 1, 33, 9, 41],
-    [51, 19, 59, 27, 49, 17, 57, 25],
-    [15, 47, 7, 39, 13, 45, 5, 37],
-    [63, 31, 55, 23, 61, 29, 53, 21],
-];
 
 const SIN: [i8; 65] = [
     0, 3, 6, 9, 12, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 51, 54, 57, 60, 63, 65, 68, 71,

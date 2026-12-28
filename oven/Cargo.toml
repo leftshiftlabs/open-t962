@@ -29,6 +29,9 @@ t962-link = { path = "../crates/t962-link" }
 t962-ui = { path = "../crates/t962-ui" }
 postcard = { version = "1.1", default-features = false }
 
+[build-dependencies]
+t962-ui = { path = "../crates/t962-ui" }
+
 [profile.release]
 opt-level = "s"
 lto = "fat"

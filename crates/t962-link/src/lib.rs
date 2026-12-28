@@ -2,6 +2,7 @@
 //! What the oven chip and the Wi-Fi board say to each other over the serial
 //! wires, and how it gets there intact.
 
+pub mod climb;
 pub mod image;
 pub mod mirror;
 mod msg;

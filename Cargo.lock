@@ -378,6 +378,7 @@ dependencies = [
  "t962-link",
  "t962-portal",
  "t962-sim",
+ "t962-ui",
 ]
 
 [[package]]

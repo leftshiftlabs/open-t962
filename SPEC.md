@@ -211,12 +211,14 @@ Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of
 
 An update takes 14 seconds. (Measured) The bootloader also waits for a file when the app has crashed three times in a row, or when S is held at power-on.
 
+While it works, a small sun climbs a mountain shaped like a solder curve and lights it on the way. If no program arrives, the screen says so and the sun walks to and fro. The bootloader has no fonts, so the build draws its words. A new bootloader only gets onto the oven with `tools/oven.py install` over USB.
+
 ## 8. Fit on the oven chip
 
 | | Used | Available |
 |---|---|---|
-| Bootloader | 6.2 KB | 8 KB |
-| App | 86 KB | 111 KB |
+| Bootloader | 7.9 KB | 8 KB |
+| App | 88 KB | 111 KB |
 | RAM, static plus deepest stack | 13.8 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.

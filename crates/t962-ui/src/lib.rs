@@ -13,4 +13,5 @@ mod wifi;
 
 pub use app::{App, Key, Screen, VERSION};
 pub use gfx::Fb;
+pub use scenes::{climbing, tops};
 pub use t962_link::Fault;
