@@ -1,5 +1,6 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
 use t962_link::{Doing, Found, FromOven, Link, Mirror, Net, NetState, ToOven};
@@ -12,6 +13,13 @@ const TICK: u32 = 10;
 const PER_TICK: usize = 11 * TICK as usize;
 
 thread_local!(static SEED: Cell<u32> = const { Cell::new(1) });
+
+type Flash = Rc<RefCell<BTreeMap<String, Vec<u8>>>>;
+
+fn reader(flash: &Flash) -> Box<dyn Fn(&str) -> Option<Vec<u8>>> {
+    let flash = flash.clone();
+    Box::new(move |key| flash.borrow().get(key).cloned())
+}
 
 fn rand() -> u32 {
     SEED.with(|s| {
@@ -79,7 +87,7 @@ pub struct World {
     /// The next firmware for the board won't start.
     pub dud: bool,
     booted: u32,
-    flash: BTreeMap<String, Vec<u8>>,
+    flash: Flash,
     staged: Staged,
     to_oven: VecDeque<u8>,
     to_board: VecDeque<u8>,
@@ -97,7 +105,9 @@ impl World {
         SEED.set(seed.max(1));
         let mut app = App::new();
         app.slots[0] = Some(crate::sample());
+        let flash = Flash::default();
         let mut hub = Hub::new(rand);
+        hub.stored = Some(reader(&flash));
         hub.start();
         World {
             app,
@@ -123,7 +133,7 @@ impl World {
             slot: 0,
             dud: false,
             booted: 0,
-            flash: BTreeMap::new(),
+            flash,
             staged: Staged::default(),
             to_oven: VecDeque::new(),
             to_board: VecDeque::new(),
@@ -313,9 +323,10 @@ impl World {
                 self.booted = self.now;
                 self.slot ^= !std::mem::take(&mut self.dud) as u32;
                 self.hub = Hub::new(rand);
-                for (k, v) in &self.flash {
+                for (k, v) in &*self.flash.borrow() {
                     self.hub.load(k, v)
                 }
+                self.hub.stored = Some(reader(&self.flash));
                 self.hub.updates.running = self.slot;
                 self.hub.start();
                 self.set_clock(self.unix);
@@ -371,10 +382,11 @@ impl World {
     }
 
     fn store(&mut self) {
+        let mut flash = self.flash.borrow_mut();
         for c in self.hub.changes() {
             match c.value {
-                Some(v) => self.flash.insert(c.key, v),
-                None => self.flash.remove(&c.key),
+                Some(v) => flash.insert(c.key, v),
+                None => flash.remove(&c.key),
             };
         }
     }

@@ -19,7 +19,7 @@ mod radio;
 mod update;
 mod web;
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
 
 use embassy_executor::Spawner;
@@ -168,6 +168,7 @@ async fn main(spawner: Spawner) {
         updating: Cell::new(false),
         bridge: Channel::new(),
     });
+    board.hub.borrow_mut().stored = Some(Box::new(|key| board.disk.borrow_mut().fetch(key)));
 
     net::start(spawner, board, p.WIFI);
     let usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default())

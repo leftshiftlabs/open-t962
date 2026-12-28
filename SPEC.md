@@ -155,6 +155,8 @@ The oven finishes a run without the Wi-Fi board. If the board or the oven stops 
 
 An answer has to fit in the 60 KB or so that the board has to spare, next to other requests. Lists are written one entry at a time and end with the connection. `crates/t962-sim/tests/memory.rs` checks how much each answer needs.
 
+An update needs about 53 KB of that at once. So finished runs stay in flash and are read when someone asks for them. In memory each one takes 16 bytes, and the same tests check that a full list of 30 leaves room for an update.
+
 ### Time
 
 The board asks pool.ntp.org for the time when it gets on Wi-Fi and every 6 hours after that. It has no clock of its own while it's off. Times are stored in UTC. The time zone is a name such as `America/New_York`, kept on the board and used only to show times: on the web page, and as `startedLocal` in the API. The board has the rules for every zone, summer time included, in 10 KB. `crates/t962-portal/zones.py` writes them. A run that starts before the time is known gets its start time when the answer comes.

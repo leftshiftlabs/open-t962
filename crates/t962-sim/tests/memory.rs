@@ -2,9 +2,10 @@
 //! need much at once.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use t962_portal::{Body, List};
+use t962_portal::{Body, Hub, List};
 use t962_sim::{World, request};
 use t962_ui::Key;
 
@@ -28,6 +29,9 @@ unsafe impl GlobalAlloc for Watched {
 #[global_allocator]
 static HEAP: Watched = Watched;
 
+/// The tests share the counters.
+static TURN: Mutex<()> = Mutex::new(());
+
 fn needs<T>(f: impl FnOnce() -> T) -> (usize, T) {
     let before = NOW.load(Relaxed);
     MOST.store(before, Relaxed);
@@ -37,6 +41,7 @@ fn needs<T>(f: impl FnOnce() -> T) -> (usize, T) {
 
 #[test]
 fn long_lists_need_little_memory() {
+    let _turn = TURN.lock();
     let mut w = World::new(5);
     let run = |w: &mut World, ms: u32| (0..ms / 20).for_each(|_| w.step(20, 0));
     run(&mut w, 1000);
@@ -76,4 +81,24 @@ fn long_lists_need_little_memory() {
         assert_eq!(r.status, 200, "{path}");
         assert!(n < 24_000, "{path} {n}");
     }
+}
+
+#[test]
+fn a_full_list_of_runs_leaves_room_for_an_update() {
+    let _turn = TURN.lock();
+    let sizes = |n: usize| vec![50; n];
+    let notes = "Fine. ".repeat(66);
+    let mut hub = Hub::new(|| 7);
+    let before = NOW.load(Relaxed);
+    for id in 1..=30 {
+        let run = serde_json::json!({
+            "id": id, "name": "A profile's name", "started": 5, "planned": sizes(60), "step": 2, "samples": sizes(300),
+            "apart": sizes(300), "heat": sizes(300), "fan": sizes(300), "result": "finished", "notes": notes,
+        });
+        hub.load(&format!("run/{id}"), run.to_string().as_bytes());
+    }
+    assert_eq!(hub.runs.len(), 30);
+    let n = NOW.load(Relaxed) - before;
+    println!("{n}");
+    assert!(n < 2000, "{n}");
 }

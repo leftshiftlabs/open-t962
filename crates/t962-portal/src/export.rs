@@ -4,9 +4,9 @@
 //! while it is away goes to it later. Between runs there is a reading a minute.
 
 use crate::api::{plan_of, planned, sides};
-use crate::hub::Run;
+use crate::hub::{Kept, Run};
 use crate::{Change, Hub, VERSION};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use core::fmt::Write;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -332,16 +332,25 @@ impl Hub {
     }
 
     /// The next samples of a run to send, and where that leaves the cursor.
-    fn batch(&self) -> Option<(&Run, usize, usize, Cursor)> {
+    fn batch(&self) -> Option<(Cow<'_, Run>, usize, usize, Cursor)> {
         let at = self.export.at;
-        self.runs.iter().chain(&self.current).filter(|r| r.id >= at.run && r.started > 0).find_map(|r| {
+        let live = self.current.as_ref();
+        let runs = self.runs.iter().copied().chain(live.map(Kept::from));
+        runs.filter(|r| r.id >= at.run && r.started > 0).find_map(|r| {
             let step = r.step as usize;
             let first = if r.id == at.run { (at.from as usize).div_ceil(step) } else { 0 };
-            let ready = r.samples.len().saturating_sub(first);
+            let ready = (r.samples as usize).saturating_sub(first);
             let n = ready.min(BATCH);
-            let enough = r.result != "running" || ready * step >= GATHER;
+            let live = live.filter(|l| l.id == r.id);
+            if n == 0 || live.is_some() && ready * step < GATHER {
+                return None;
+            }
+            let run = match live {
+                Some(l) => Cow::Borrowed(l),
+                None => Cow::Owned(self.run(r.id)?),
+            };
             let from = ((first + n) * step + 1).saturating_sub(step) as u32;
-            (n > 0 && enough).then_some((r, first, n, Cursor { run: r.id, from }))
+            Some((run, first, n, Cursor { run: r.id, from }))
         })
     }
 
@@ -362,7 +371,7 @@ impl Hub {
         let mut post = Post::to(&e.to.url)?;
         post.header.clone_from(&e.to.header);
         let going = if let Some((run, first, n, then)) = self.batch() {
-            post.body = otlp(&e.to.id, Some(run), &points(run, first, n));
+            post.body = otlp(&e.to.id, Some(&run), &points(&run, first, n));
             Some(then)
         } else if past(e.reading) {
             let mut values = [None; 8];

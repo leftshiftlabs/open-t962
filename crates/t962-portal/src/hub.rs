@@ -1,5 +1,5 @@
 use crate::{Export, Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles, zone};
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use serde::{Deserialize, Serialize};
 use t962_link::{image::Header, mirror};
 use t962_link::{
@@ -88,6 +88,52 @@ pub struct Run {
     pub notes: String,
 }
 
+/// A run in flash. The rest of it is only read when someone asks, because a full
+/// list of runs would leave too little memory for an update.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Kept {
+    pub id: u32,
+    pub started: u64,
+    pub step: u16,
+    pub samples: u16,
+}
+
+impl From<&Run> for Kept {
+    fn from(r: &Run) -> Self {
+        Kept { id: r.id, started: r.started, step: r.step, samples: r.samples.len() as u16 }
+    }
+}
+
+impl Kept {
+    /// Stands in for a run whose record is damaged, so it can still be deleted.
+    pub(crate) fn unreadable(&self) -> Run {
+        Run {
+            id: self.id,
+            name: format!("Run {}", self.id),
+            profile: None,
+            paste: None,
+            started: self.started,
+            planned: Vec::new(),
+            step: self.step,
+            samples: Vec::new(),
+            apart: Vec::new(),
+            heat: Vec::new(),
+            fan: Vec::new(),
+            bake: None,
+            result: "lost".into(),
+            notes: String::new(),
+        }
+    }
+}
+
+fn read_run(value: &[u8]) -> Option<Run> {
+    // Until 0.2.2 these were JSON.
+    match value.split_first() {
+        Some((&RECORD, v)) => postcard::from_bytes(v).ok(),
+        _ => serde_json::from_slice(value).ok(),
+    }
+}
+
 /// The oven's screen, while someone looks at it.
 #[derive(Default)]
 pub(crate) struct Screen {
@@ -136,8 +182,12 @@ pub struct Hub {
     pub slots: [Option<Curve>; SLOTS],
     pub pastes: Vec<Paste>,
     pub profiles: Vec<Profile>,
-    pub runs: Vec<Run>,
+    pub runs: Vec<Kept>,
     pub current: Option<Run>,
+    /// Runs that were still going when the board last stopped.
+    cut_off: Vec<Run>,
+    /// Reads a stored record back.
+    pub stored: Option<Box<dyn Fn(&str) -> Option<Vec<u8>>>>,
     asked: Option<(u32, u32)>,
     pub password: Option<String>,
     /// Someone chose password mode on or off, or a password was already made.
@@ -193,6 +243,8 @@ impl Hub {
             profiles: starter_profiles(),
             runs: Vec::new(),
             current: None,
+            cut_off: Vec::new(),
+            stored: None,
             asked: None,
             password: None,
             password_set: false,
@@ -247,12 +299,14 @@ impl Hub {
                 put(&mut self.profiles, |p| p.id, serde_json::from_slice(value).ok())
             }
             Some(("run", _)) => {
-                // Until 0.2.2 these were JSON.
-                let run = match value.split_first() {
-                    Some((&RECORD, v)) => postcard::from_bytes(v).ok(),
-                    _ => serde_json::from_slice(value).ok(),
-                };
-                put(&mut self.runs, |r| r.id, run)
+                let Some(run) = read_run(value) else { return };
+                self.cut_off.retain(|r| r.id != run.id);
+                self.runs.retain(|r| r.id != run.id);
+                if run.result == "running" {
+                    put(&mut self.cut_off, |r| r.id, Some(run))
+                } else {
+                    put(&mut self.runs, |r| r.id, Some(Kept::from(&run)))
+                }
             }
             _ if key == "password" => {
                 // An empty record means password mode was switched off.
@@ -274,7 +328,7 @@ impl Hub {
         if !self.password_set {
             self.set_password(Some(self.random_text(12)));
         }
-        for r in self.runs.extract_if(.., |r| r.result == "running").collect::<Vec<_>>() {
+        for r in core::mem::take(&mut self.cut_off) {
             self.end_run("lost");
             self.current = Some(r)
         }
@@ -319,6 +373,16 @@ impl Hub {
             key: format!("run/{}", r.id),
             value: postcard::to_extend(r, Vec::from([RECORD])).ok(),
         })
+    }
+
+    /// A run that is over.
+    pub(crate) fn run(&self, id: u32) -> Option<Run> {
+        self.runs.iter().find(|r| r.id == id)?;
+        let key = format!("run/{id}");
+        match self.changes.iter().rfind(|c| c.key == key) {
+            Some(c) => read_run(c.value.as_ref()?),
+            None => read_run(&self.stored.as_ref()?(&key)?),
+        }
     }
 
     pub(crate) fn random_text(&self, n: usize) -> String {
@@ -868,7 +932,7 @@ impl Hub {
         r.heat.shrink_to_fit();
         r.fan.shrink_to_fit();
         self.keep_run(&r);
-        self.runs.push(r);
+        self.runs.push(Kept::from(&r));
         if self.runs.len() > RUNS {
             let old = self.runs.remove(0);
             self.keep::<Run>("run", old.id, None);

@@ -224,6 +224,14 @@ impl Disk {
         }
     }
 
+    /// Reads one stored record.
+    pub fn fetch(&mut self, key: &str) -> Option<Vec<u8>> {
+        let mut buf = vec![0; SECTOR];
+        let mut map = self.map();
+        let v = block_on(map.fetch_item::<&[u8]>(&mut buf, &key.into())).ok()??;
+        Some(v.get(1..)?.to_vec())
+    }
+
     pub fn save(&mut self, c: Change) {
         let mut buf = vec![0; SECTOR];
         let ok = block_on(async {

@@ -114,9 +114,44 @@ fn a_bake_records_its_target_and_every_run_can_go() {
 
 #[test]
 fn runs_stored_as_json_still_load() {
-    let mut h = Hub::new(|| 7);
-    h.load("run/3", br#"{"id":3,"name":"SAC305","started":5,"planned":[25,50],"step":2,"samples":[250,260],"result":"finished"}"#);
-    assert_eq!((h.runs.len(), h.runs[0].samples.len(), h.runs[0].heat.len()), (1, 2, 0));
+    let old = br#"{"id":3,"name":"SAC305","started":5,"planned":[25,50],"step":2,"samples":[250,260],"result":"finished"}"#;
+    let mut w = world();
+    w.hub.load("run/3", old);
+    w.hub.stored = Some(Box::new(|key| (key == "run/3").then(|| old.to_vec())));
+    let r = get(&mut w, "/runs/3");
+    assert_eq!((&r["name"], &r["samples"], &r["heat"]), (&json!("SAC305"), &json!([250, 260]), &json!([])));
+}
+
+#[test]
+fn notes_on_a_run_are_kept_with_all_of_it() {
+    let mut w = world();
+    bake(&mut w, 60);
+    let mut before = get(&mut w, "/runs/1");
+    assert_eq!(call(&mut w, "PATCH", "/runs/1", json!({"notes": "Good"})).0, 200);
+    before["notes"] = json!("Good");
+    assert_eq!(get(&mut w, "/runs/1"), before, "even before it is in flash");
+    run(&mut w, 100);
+    w.restart_board();
+    run(&mut w, 3000);
+    assert_eq!(get(&mut w, "/runs/1"), before);
+}
+
+#[test]
+fn a_damaged_run_hides_no_others_and_can_go() {
+    let mut w = world();
+    for id in 1..=3 {
+        let r = json!({"id": id, "name": "A", "started": 5, "planned": [25], "step": 2, "samples": [250], "result": "finished"});
+        w.hub.load(&format!("run/{id}"), r.to_string().as_bytes());
+    }
+    w.hub.stored = Some(Box::new(|key| {
+        let r = json!({"id": key[4..].parse::<u32>().unwrap(), "name": "A", "started": 5, "planned": [25], "step": 2, "samples": [250], "result": "finished"});
+        (key != "run/2").then(|| r.to_string().into_bytes())
+    }));
+    let names = |w: &mut World| get(w, "/runs").as_array().unwrap().iter().map(|r| r["name"].clone()).collect::<Vec<_>>();
+    assert_eq!(names(&mut w), ["A", "Run 2", "A"]);
+    assert_eq!(call(&mut w, "GET", "/runs/2", Value::Null).0, 404);
+    assert_eq!(call(&mut w, "DELETE", "/runs/2", Value::Null).0, 200);
+    assert_eq!(names(&mut w), ["A", "A"]);
 }
 
 #[test]

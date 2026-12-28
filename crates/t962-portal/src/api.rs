@@ -459,11 +459,15 @@ impl Hub {
             (_, "runs", Some(b), None) => {
                 let csv = b.strip_suffix(".csv");
                 let id = csv.unwrap_or(b).parse::<u32>().ok();
-                let run = if b == "current" {
-                    self.current.as_ref()
-                } else {
-                    self.runs.iter().find(|r| Some(r.id) == id)
-                };
+                if r.method == "DELETE"
+                    && let Some(i) = self.runs.iter().position(|r| Some(r.id) == id)
+                {
+                    let run = self.runs.remove(i);
+                    self.keep::<Run>("run", run.id, None);
+                    return ok(json!({ "deleted": run.id }));
+                }
+                let read = id.and_then(|id| self.run(id));
+                let run = if b == "current" { self.current.as_ref() } else { read.as_ref() };
                 let Some(run) = run else {
                     return no(404, "There's no run with that id.");
                 };
@@ -530,22 +534,14 @@ impl Hub {
                         let Some(n) = v["notes"].as_str().filter(|n| n.len() <= 400) else {
                             return no(422, "Notes can be up to 400 letters.");
                         };
-                        let Some(run) = self.runs.iter_mut().find(|r| Some(r.id) == id) else {
+                        let Some(mut run) = read else {
                             return no(409, "Wait for this run to end.");
                         };
                         run.notes = n.into();
-                        let run = run.clone();
                         self.keep_run(&run);
                         ok(json!({ "notes": run.notes }))
                     }
-                    "DELETE" => {
-                        let Some(i) = self.runs.iter().position(|r| Some(r.id) == id) else {
-                            return no(409, "Wait for this run to end.");
-                        };
-                        let run = self.runs.remove(i);
-                        self.keep::<Run>("run", run.id, None);
-                        ok(json!({ "deleted": run.id }))
-                    }
+                    "DELETE" => no(409, "Wait for this run to end."),
                     _ => no(405, "That isn't possible here."),
                 }
             }
@@ -718,8 +714,9 @@ impl Hub {
             List::Profiles => serde_json::to_vec(&self.profile_json(self.profiles.get(i)?)).ok(),
             // Newest first.
             List::Runs | List::BareRuns => {
-                let r = self.runs.iter().rev().nth(i)?;
-                serde_json::to_vec(&self.run_row(r, l == List::Runs)).ok()
+                let kept = self.runs.iter().rev().nth(i)?;
+                let r = self.run(kept.id).unwrap_or_else(|| kept.unreadable());
+                serde_json::to_vec(&self.run_row(&r, l == List::Runs)).ok()
             }
         }
     }
