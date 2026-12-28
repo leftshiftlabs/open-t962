@@ -149,6 +149,8 @@ pub struct Hub {
     /// Why the board last started, and the memory it has left.
     pub reset: String,
     pub free: u32,
+    /// How hot the board's own chip is, in tenths of a degree.
+    pub chip10: Option<i16>,
 }
 
 impl Hub {
@@ -192,6 +194,7 @@ impl Hub {
             screen: Screen::default(),
             reset: String::new(),
             free: 0,
+            chip10: None,
         }
     }
 
@@ -250,17 +253,8 @@ impl Hub {
             self.current = Some(r)
         }
         self.check_trial();
+        self.net = self.net_soon();
         self.connect();
-        // The radio takes a moment to say so itself.
-        self.net = Net {
-            state: match (self.wifi.on, self.wifi.ssid.is_empty()) {
-                (false, _) => NetState::Off,
-                (_, true) => NetState::Unset,
-                _ => NetState::Joining,
-            },
-            ssid: self.wifi.ssid.as_str().try_into().unwrap_or_default(),
-            ..Default::default()
-        };
         self.hello();
     }
 
@@ -337,7 +331,22 @@ impl Hub {
         let _ = self.link.send(ToOven::Password(p));
     }
 
+    fn net_soon(&self) -> Net {
+        Net {
+            state: match (self.wifi.on, self.wifi.ssid.is_empty()) {
+                (false, _) => NetState::Off,
+                (_, true) => NetState::Unset,
+                _ => NetState::Joining,
+            },
+            ssid: self.wifi.ssid.as_str().try_into().unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
     fn connect(&mut self) {
+        // The radio takes a moment to say so itself, and the panel waits for it.
+        let soon = self.net_soon();
+        self.net_changed(soon);
         let w = &self.wifi;
         self.commands.push(if !w.on {
             NetCommand::Off

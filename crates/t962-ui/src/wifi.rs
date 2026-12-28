@@ -38,8 +38,8 @@ impl App {
         let on = self.net.state != NetState::Off;
         match (self.screen, k) {
             (Wifi, S) => self.go(self.wifi_from),
-            (Wifi, _) if !self.board => {}
-            (Wifi, F1) => self.tell(FromOven::Wifi(!on)),
+            (Wifi, _) if !self.board || self.wish.is_some() => {}
+            (Wifi, F1) => self.set_wifi(!on),
             (Wifi, F2) if on => {
                 self.look();
                 self.go(Networks)
@@ -51,7 +51,7 @@ impl App {
                 self.go(Scan)
             }
             (Wifi, F4) if self.net.state == NetState::Online => self.go(Password),
-            (Wifi, F4) if on && self.can_rejoin() => self.tell(FromOven::Wifi(true)),
+            (Wifi, F4) if on && self.can_rejoin() => self.set_wifi(true),
             (Scan, S) => {
                 if self.net.state != NetState::Online {
                     self.tell(FromOven::PhoneSetup(false))
@@ -108,6 +108,7 @@ impl App {
         self.typing = crate::typing::Typing::new();
         self.net_row = 0;
         self.scanning = true;
+        self.scan_at = self.now;
         self.tell(FromOven::Scan);
     }
 
@@ -125,6 +126,8 @@ impl App {
 
     pub(crate) fn wifi_word(&self) -> &str {
         match self.net.state {
+            _ if self.wish.is_some_and(|w| w.0) => "Turning on",
+            _ if self.wish.is_some() => "Turning off",
             _ if !self.board => "No board",
             NetState::Off => "Off",
             NetState::Unset => "Set up",
@@ -206,6 +209,14 @@ impl App {
             fb.label(&SMALL, b, 2, 36, Left);
         };
         let (title, k): (&str, [&str; 4]) = match state {
+            _ if self.wish.is_some() => {
+                if self.board {
+                    small(fb, "One moment.", "")
+                } else {
+                    small(fb, "Waiting for the", "Wi-Fi board.")
+                }
+                (self.wifi_word(), ["", "", "", ""])
+            }
             _ if !self.board => {
                 small(fb, "The board is silent.", "Check its power.");
                 ("No Wi-Fi", ["", "", "", ""])

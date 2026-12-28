@@ -101,7 +101,7 @@ pub extern "C" fn serve() -> usize {
     match reply.body {
         Body::Bytes(b) => out.extend(b),
         Body::Text(t) => out.extend(t.as_bytes()),
-        Body::Asset(_) => {}
+        Body::Asset(_) | Body::List(_) => {}
     }
     let n = out.len();
     BUF.set(out);

@@ -7,7 +7,7 @@ use core::fmt::Write as _;
 use embassy_net::{Stack, tcp::TcpSocket};
 use embassy_time::{Duration, with_timeout};
 use embedded_io_async::Write as _;
-use t962_portal::{Asset, Body, Head, Package, Response, SNIFF, sniff};
+use t962_portal::{Asset, Body, Head, List, Package, Response, SNIFF, sniff};
 
 use crate::{Board, disk::SECTOR, net::SETUP_IP};
 
@@ -131,6 +131,9 @@ async fn talk(board: &Board, socket: &mut TcpSocket<'_>, phone: bool) -> Option<
     body.truncate(length);
     let reply = board.hub.borrow_mut().handle(&head.request(&body));
     send(socket, &reply).await;
+    if let Body::List(l) = reply.body {
+        send_list(board, socket, l).await
+    }
     None
 }
 
@@ -273,10 +276,25 @@ fn refuse((status, why): Refused) -> Response {
     json(status, format!("{{\"error\":\"{why}\"}}"))
 }
 
+/// Makes each entry only once the one before it is on its way.
+async fn send_list(board: &Board, socket: &mut TcpSocket<'_>, l: List) {
+    let mut i = 0;
+    loop {
+        let item = board.hub.borrow().item(l, i);
+        let Some(item) = item else { break };
+        if socket.write_all(if i == 0 { b"[" } else { b"," }).await.is_err() || socket.write_all(&item).await.is_err() {
+            return;
+        }
+        i += 1;
+    }
+    let _ = socket.write_all(if i == 0 { b"[]" } else { b"]" }).await;
+}
+
 async fn send(socket: &mut TcpSocket<'_>, r: &Response) {
     let (body, zipped): (&[u8], _) = match &r.body {
         Body::Bytes(b) => (b, false),
         Body::Text(t) => (t.as_bytes(), false),
+        Body::List(_) => (&[], false),
         Body::Asset(Asset::Web) => (WEB, true),
         Body::Asset(Asset::Docs) => (DOCS, true),
         Body::Asset(Asset::Scalar) => (SCALAR, true),
@@ -284,12 +302,15 @@ async fn send(socket: &mut TcpSocket<'_>, r: &Response) {
     let mut head = String::with_capacity(256);
     let _ = write!(
         head,
-        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\
+        "HTTP/1.1 {} -\r\nContent-Type: {}\r\nConnection: close\r\n\
          X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n",
         r.status,
         r.kind,
-        body.len(),
     );
+    // The end of the connection ends a list.
+    if !matches!(r.body, Body::List(_)) {
+        let _ = write!(head, "Content-Length: {}\r\n", body.len());
+    }
     if zipped {
         head.push_str("Content-Encoding: gzip\r\n");
     }

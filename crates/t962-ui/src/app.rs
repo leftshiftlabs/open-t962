@@ -113,6 +113,11 @@ const DISSOLVE_MS: u32 = 320;
 const BOOT_MS: u32 = 3200;
 pub const SAFE: i32 = 50;
 pub const CONFIRM_MS: u32 = 4000;
+/// How long the panel keeps asking for Wi-Fi to go on or off, and how often.
+const WISH_MS: u32 = 15_000;
+const AGAIN_MS: u32 = 2500;
+const SHOWN_MS: u32 = 1000;
+const SCAN_MS: u32 = 12_000;
 /// A Wi-Fi board update that stops moving for this long has failed.
 const UPDATE_MS: u32 = 15_000;
 /// The same while the board restarts between two steps.
@@ -167,6 +172,10 @@ pub struct App {
     pub(crate) wifi_from: Screen,
     pub found: Vec<Found, 10>,
     pub scanning: bool,
+    pub(crate) scan_at: u32,
+    /// Wi-Fi was asked to go on or off, when that was first and last said, and
+    /// whether the board has done it.
+    pub(crate) wish: Option<(bool, u32, u32, bool)>,
     pub net_row: usize,
     pub net_pos: i32,
     pub typing: Typing,
@@ -232,6 +241,8 @@ impl App {
             wifi_from: Screen::Home,
             found: Vec::new(),
             scanning: false,
+            scan_at: 0,
+            wish: None,
             net_row: 0,
             net_pos: 0,
             typing: Typing::new(),
@@ -532,7 +543,7 @@ impl App {
             (About | Firmware, S) => self.go(Setup),
             (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
             (Firmware, F1) if self.board && self.net.state == NetState::Unset => self.wifi_from(Firmware),
-            (Firmware, F1) if self.can_rejoin() => self.tell(FromOven::Wifi(true)),
+            (Firmware, F1) if self.can_rejoin() => self.set_wifi(true),
             (Firmware, F3) if self.board && !self.online() => self.wifi_from(Firmware),
             (Firmware, F4) if self.online() && matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
             (Run | Baking, S) => self.stop(),
@@ -577,6 +588,19 @@ impl App {
         self.net_pos = ease(self.net_pos, self.net_row as i32 * 256, ui_ms);
         if self.rotate_asked.is_some_and(|t| self.now - t > CONFIRM_MS) {
             self.rotate_asked = None
+        }
+        if self.scanning && self.now.wrapping_sub(self.scan_at) > SCAN_MS {
+            self.scanning = false
+        }
+        // The board may be restarting just now and never hear it, so say it again.
+        if let Some((on, first, last, done)) = self.wish {
+            // A second press right after the first would undo it.
+            if self.now.wrapping_sub(first) > if done { SHOWN_MS } else { WISH_MS } {
+                self.wish = None
+            } else if self.board && !done && self.now.wrapping_sub(last) > AGAIN_MS {
+                self.wish = Some((on, first, self.now, false));
+                self.say(FromOven::Wifi(on))
+            }
         }
         if self.heating() {
             self.ran_ms = self.ran_ms.saturating_add(oven_ms);
@@ -703,6 +727,15 @@ impl App {
                 self.board_updated(true)
             }
             ToOven::Net(n) => {
+                use NetState::*;
+                let done = |on: bool| match n.state {
+                    Off => !on,
+                    NotFound | WrongPassword => false,
+                    _ => on,
+                };
+                if let Some(w) = &mut self.wish {
+                    w.3 |= done(w.0)
+                }
                 if n.state != self.net.state {
                     self.net_at = self.now;
                     if self.screen == Screen::Scan
@@ -852,7 +885,12 @@ impl App {
     /// There is a saved network to try again.
     pub(crate) fn can_rejoin(&self) -> bool {
         use NetState::*;
-        self.board && matches!(self.net.state, Off | NotFound | WrongPassword)
+        self.board && self.wish.is_none() && matches!(self.net.state, Off | NotFound | WrongPassword)
+    }
+
+    pub(crate) fn set_wifi(&mut self, on: bool) {
+        self.wish = Some((on, self.now, self.now, false));
+        self.tell(FromOven::Wifi(on))
     }
 
     /// Wi-Fi should work and doesn't, or the board was there and has gone.
@@ -1124,18 +1162,33 @@ mod tests {
             a.go(Screen::Firmware);
             a.key(F1);
             assert_eq!((a.screen, a.outgoing()), (Screen::Firmware, Some(FromOven::Wifi(true))));
+            // Pressed again before the board answers, it asks only once.
+            a.key(F1);
+            assert_eq!(a.outgoing(), None);
+            a.incoming(net(NetState::Joining));
+            a.key(F1);
+            assert_eq!(a.outgoing(), None);
+            a.advance(1100, 1100, 240);
+            a.incoming(net(state));
             a.key(F3);
             a.key(F4);
             assert_eq!((a.screen, a.outgoing()), (Screen::Wifi, Some(FromOven::Wifi(true))));
             a.key(S);
             assert_eq!(a.screen, Screen::Firmware);
+            a.incoming(net(NetState::Joining));
+            a.advance(1100, 1100, 240);
         }
-        a.incoming(net(NetState::Joining));
         a.key(F1);
         assert_eq!((a.screen, a.outgoing()), (Screen::Firmware, None));
         a.incoming(net(NetState::Off));
         a.key(F1);
         assert_eq!((a.wifi_trouble(), a.outgoing()), (false, Some(FromOven::Wifi(true))));
+        // It gives up after a while.
+        for _ in 0..20 {
+            a.advance(1000, 1000, 240);
+            while a.outgoing().is_some() {}
+        }
+        assert!(a.can_rejoin());
         a.incoming(net(NetState::Unset));
         a.key(F1);
         assert_eq!((a.screen, a.outgoing()), (Screen::Wifi, None));

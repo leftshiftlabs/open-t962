@@ -35,6 +35,17 @@ pub enum Body {
     Bytes(Vec<u8>),
     Text(&'static str),
     Asset(Asset),
+    /// Get it with [`Hub::item`], one at a time, because the board has little memory.
+    List(List),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum List {
+    Pastes,
+    Profiles,
+    Runs,
+    /// Without the points for a small picture.
+    BareRuns,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -49,15 +60,24 @@ type Reply = Result<Response, (u16, String)>;
 
 const JSON: &str = "application/json";
 
-fn ok(v: Value) -> Reply {
+fn ok(v: impl serde::Serialize) -> Reply {
     with(200, v)
 }
 
-fn with(status: u16, v: Value) -> Reply {
+fn with(status: u16, v: impl serde::Serialize) -> Reply {
     Ok(Response {
         status,
         kind: JSON,
         body: Body::Bytes(serde_json::to_vec(&v).unwrap_or_default()),
+        headers: Vec::new(),
+    })
+}
+
+fn list(l: List) -> Reply {
+    Ok(Response {
+        status: 200,
+        kind: JSON,
+        body: Body::List(l),
         headers: Vec::new(),
     })
 }
@@ -332,7 +352,7 @@ impl Hub {
                 self.tell(ToOven::Key(k as u8))?;
                 with(202, json!({ "pressed": KEYS[k] }))
             }
-            ("GET", "pastes", None, _) => ok(json!(self.pastes)),
+            ("GET", "pastes", None, _) => list(List::Pastes),
             ("POST", "pastes", None, _) => {
                 let mut p: Paste = parse(r)?;
                 p.check().map_err(|e| (422, e.into()))?;
@@ -367,8 +387,7 @@ impl Hub {
                 }
             }
             ("GET", "profiles", None, _) => {
-                let list: Vec<Value> = self.profiles.iter().map(|p| self.profile_json(p)).collect();
-                ok(json!(list))
+                list(List::Profiles)
             }
             ("POST", "preview", None, _) => {
                 let mut p: Profile = parse(r)?;
@@ -436,12 +455,7 @@ impl Hub {
                 }
                 ok(self.profile_json(&self.profiles[i]))
             }
-            ("GET", "runs", None, _) => Ok(Response {
-                status: 200,
-                kind: JSON,
-                body: Body::Bytes(self.runs_json(true)),
-                headers: Vec::new(),
-            }),
+            ("GET", "runs", None, _) => list(List::Runs),
             (_, "runs", Some(b), None) => {
                 let csv = b.strip_suffix(".csv");
                 let id = csv.unwrap_or(b).parse::<u32>().ok();
@@ -692,12 +706,35 @@ impl Hub {
         Ok(p)
     }
 
-    fn profile_json(&self, p: &Profile) -> Value {
+    fn profile_json<'a>(&self, p: &'a Profile) -> ProfileView<'a> {
         let paste = self.pastes.iter().find(|q| Some(q.id) == p.paste);
-        let mut v = json!(p);
-        v["onOven"] = json!(p.slot.is_some());
-        v["report"] = json!(paste.map(|q| plan(p, q)));
-        v
+        ProfileView { profile: p, on_oven: p.slot.is_some(), report: paste.map(|q| plan(p, q)) }
+    }
+
+    /// One entry of a list as JSON, or nothing after the last.
+    pub fn item(&self, l: List, i: usize) -> Option<Vec<u8>> {
+        match l {
+            List::Pastes => serde_json::to_vec(self.pastes.get(i)?).ok(),
+            List::Profiles => serde_json::to_vec(&self.profile_json(self.profiles.get(i)?)).ok(),
+            // Newest first.
+            List::Runs | List::BareRuns => {
+                let r = self.runs.iter().rev().nth(i)?;
+                serde_json::to_vec(&self.run_row(r, l == List::Runs)).ok()
+            }
+        }
+    }
+
+    /// A whole list at once, for where there is memory enough.
+    pub fn whole(&self, l: List) -> Vec<u8> {
+        let mut out = Vec::from([b'[']);
+        for item in (0..).map_while(|i| self.item(l, i)) {
+            if out.len() > 1 {
+                out.push(b',')
+            }
+            out.extend(item)
+        }
+        out.push(b']');
+        out
     }
 
     fn settings_json(&self) -> Value {
@@ -719,35 +756,24 @@ impl Hub {
         (unix > 0).then(|| zone::local(self.zone.as_deref(), unix))
     }
 
-    /// Every run, newest first. Written one at a time, because the board has little memory.
-    pub(crate) fn runs_json(&self, curves: bool) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.runs.len() * 1100 + 2);
-        out.push(b'[');
-        for r in self.runs.iter().rev() {
-            if out.len() > 1 {
-                out.push(b',')
-            }
-            let melts = r.paste.as_ref().map(|p| p.melts_at as f32 * 10.0);
-            let row = RunRow {
-                id: r.id,
-                name: &r.name,
-                profile: r.profile,
-                paste: r.paste.as_ref().map(|p| p.name.as_str()),
-                bake: r.bake,
-                started: r.started,
-                started_local: self.local(r.started),
-                result: &r.result,
-                seconds: r.samples.len().saturating_sub(1) * r.step as usize,
-                peak: r.samples.iter().max().map(|&t| t as f32 / 10.0),
-                melted: melts.map(|m| r.samples.iter().filter(|&&t| t as f32 >= m).count() * r.step as usize),
-                report: r.paste.as_ref().map(|p| run_report(r, p)),
-                notes: &r.notes,
-                curve: curves.then(|| curve_of(r)),
-            };
-            out.extend(serde_json::to_vec(&row).unwrap_or_default())
+    fn run_row<'a>(&self, r: &'a Run, curve: bool) -> RunRow<'a> {
+        let melts = r.paste.as_ref().map(|p| p.melts_at as f32 * 10.0);
+        RunRow {
+            id: r.id,
+            name: &r.name,
+            profile: r.profile,
+            paste: r.paste.as_ref().map(|p| p.name.as_str()),
+            bake: r.bake,
+            started: r.started,
+            started_local: self.local(r.started),
+            result: &r.result,
+            seconds: r.samples.len().saturating_sub(1) * r.step as usize,
+            peak: r.samples.iter().max().map(|&t| t as f32 / 10.0),
+            melted: melts.map(|m| r.samples.iter().filter(|&&t| t as f32 >= m).count() * r.step as usize),
+            report: r.paste.as_ref().map(|p| run_report(r, p)),
+            notes: &r.notes,
+            curve: curve.then(|| curve_of(r)),
         }
-        out.push(b']');
-        out
     }
 
     fn wifi_json(&self) -> Value {
@@ -794,12 +820,21 @@ impl Hub {
             "total": s.total,
             "heat": s.heat,
             "fan": s.fan,
-            "board": { "up": self.now / 1000, "started": self.reset, "free": self.free },
+            "board": { "up": self.now / 1000, "started": self.reset, "free": self.free, "temp": self.chip10.map(tenth) },
             "run": self.current.as_ref().map(|r| json!({
                 "id": r.id, "name": r.name, "profile": r.profile,
             })),
         })
     }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileView<'a> {
+    #[serde(flatten)]
+    profile: &'a Profile,
+    on_oven: bool,
+    report: Option<crate::Report>,
 }
 
 #[derive(serde::Serialize)]

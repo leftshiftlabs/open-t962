@@ -74,6 +74,7 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
     let data = match reply.body {
         Body::Bytes(b) => b,
         Body::Text(t) => t.into(),
+        Body::List(_) => Vec::new(),
         Body::Asset(Asset::Web) => WEB.into(),
         Body::Asset(Asset::Docs) => DOCS.into(),
         Body::Asset(Asset::Scalar) => SCALAR.into(),

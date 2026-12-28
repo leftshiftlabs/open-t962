@@ -319,6 +319,7 @@ impl World {
             }
         }
         let wire = &mut self.to_oven;
+        self.hub.chip10 = Some((410.0 + (self.air.temp - Model::ROOM) * 0.8) as i16);
         self.hub.poll(self.now, &mut self.staged, &mut |b| wire.extend(b));
         self.store();
         for c in self.hub.commands() {
@@ -453,7 +454,11 @@ impl World {
             return error(503, "The Wi-Fi board is restarting.");
         }
         if (r.method, r.path) != ("POST", "/api/v1/updates") {
-            return self.hub.handle(r);
+            let mut reply = self.hub.handle(r);
+            if let Body::List(l) = reply.body {
+                reply.body = Body::Bytes(self.hub.whole(l))
+            }
+            return reply;
         }
         match self.hub.allow(r).and_then(|()| self.install(r.body)) {
             Ok(what) => Response {

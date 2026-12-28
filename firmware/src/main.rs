@@ -32,6 +32,7 @@ use esp_hal::{
     flash::Flash,
     rng::{Rng, TrngSource},
     timer::timg::{MwdtStage, TimerGroup},
+    tsens::TemperatureSensor,
     uart::{Config, RxConfig, Uart},
     usb::usb_serial_jtag::UsbSerialJtag,
 };
@@ -181,8 +182,18 @@ async fn main(spawner: Spawner) {
         .with_tx(p.GPIO2)
         .into_async();
     let mut pins = bridge::Pins::new(p.GPIO41, p.GPIO42);
+    let mut warmth = TemperatureSensor::new(p.TSENS, Default::default()).ok();
+    let mut felt = None;
     loop {
         dog.feed();
+        if let Some(s) = &mut warmth
+            && felt.is_none_or(|t| now().wrapping_sub(t) > 2000)
+        {
+            felt = Some(now());
+            let t = s.get_temperature();
+            let t = t.to_celsius().unwrap_or(t.to_uncalibrated_celsius());
+            board.hub.borrow_mut().chip10 = Some((t * 10.0) as i16)
+        }
         if let Ok(order) = board.bridge.try_receive() {
             bridge::run(board, &mut oven, &mut pins, &mut dog, order).await
         }

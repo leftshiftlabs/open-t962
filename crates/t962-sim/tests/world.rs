@@ -827,3 +827,26 @@ fn wifi_comes_back_by_itself_after_every_kind_of_restart() {
     run(&mut w, 8000);
     assert_eq!((w.hub.net.state, w.app.net.state), (NetState::Off, NetState::Off));
 }
+
+#[test]
+fn switching_wifi_shows_at_once_and_survives_a_restart() {
+    let mut w = world();
+    w.key(Key::F4);
+    for on in [false, true, false, true] {
+        w.key(Key::F1);
+        // A second press right after it doesn't undo the first.
+        run(&mut w, 200);
+        w.key(Key::F1);
+        run(&mut w, 200);
+        assert_eq!(w.app.net.state != NetState::Off, on);
+        run(&mut w, 4000);
+        assert_eq!((w.app.net.state == NetState::Online, w.hub.online()), (on, on));
+    }
+    // The board loses power as the key is pressed.
+    for on in [false, true] {
+        w.restart_board();
+        w.key(Key::F1);
+        run(&mut w, 12_000);
+        assert_eq!((w.app.net.state == NetState::Online, w.hub.online()), (on, on));
+    }
+}

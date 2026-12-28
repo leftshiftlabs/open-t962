@@ -4,7 +4,7 @@
 //! checks. Clients from before 2026-07-28 open with `initialize`, newer ones
 //! describe themselves in each request. Nothing is remembered in between.
 
-use crate::api::{Body, Request, Response, version};
+use crate::api::{Body, List, Request, Response, version};
 use crate::hub::Hub;
 use crate::{OPENAPI, VERSION};
 use alloc::{format, string::String, string::ToString, vec::Vec};
@@ -220,6 +220,7 @@ impl Hub {
         let text = match reply.body {
             Body::Bytes(b) => String::from_utf8(b).unwrap_or_default(),
             Body::Text(t) => t.into(),
+            Body::List(l) => String::from_utf8(self.whole(l)).unwrap_or_default(),
             Body::Asset(_) => String::new(),
         };
         (reply.status < 400, reply.kind, text)
@@ -288,7 +289,7 @@ impl Hub {
         };
         if name == "list_runs" {
             // Without the small curves, which get_run has in full.
-            return Ok(said(true, &String::from_utf8(self.runs_json(false)).unwrap_or_default()));
+            return Ok(said(true, &String::from_utf8(self.whole(List::BareRuns)).unwrap_or_default()));
         }
         let (ok, _, mut text) = self.call(r, method, &path, body);
         if ok && name == "list_profiles" {

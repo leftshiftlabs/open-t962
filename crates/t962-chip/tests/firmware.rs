@@ -100,7 +100,11 @@ impl Rig {
             api_key: &key,
             ..t962_sim::request(method, path, body.as_bytes())
         });
-        let Body::Bytes(b) = r.body else { panic!("{path}") };
+        let b = match r.body {
+            Body::Bytes(b) => b,
+            Body::List(l) => self.hub.whole(l),
+            _ => panic!("{path}"),
+        };
         (r.status, serde_json::from_slice(&b).unwrap_or(Value::Null))
     }
 

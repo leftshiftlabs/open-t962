@@ -52,7 +52,7 @@ schemas = {
     "Status": obj("online activity temp", online=B, activity={"type": "string", "enum": ["offline", "idle", "reflow", "bake", "cooling", "fault", "updating"]},
         fault=maybe(S), problem=about(maybe(S), "Why the oven turned the last request down"), starting=B, temp=about(N, "°C"), sensors=about(arr(N), "Left and right, °C"),
         aim=about(maybe(I), "°C, or null with the heater off"), fahrenheit=about(maybe(B), "Whether the person using the oven reads °F. Values here are °C either way."), zone=about(maybe(S), "The oven's time zone. Null until one is set."), elapsed=about(I, "Seconds"), total=about(I, "Seconds"), heat=about(I, "Percent"), fan=about(I, "Percent"),
-        board=about(obj(up=I, started=S, free=I), "The Wi-Fi board: seconds since it started, why it started, and its free memory in bytes"),
+        board=about(obj(up=I, started=S, free=I, temp=maybe(N)), "The Wi-Fi board: seconds since it started, why it started, its free memory in bytes, and how hot its chip is in °C"),
         run=maybe(obj(id=I, name=S, profile=maybe(I)))),
     "RunSummary": obj(id=I, name=S, profile=maybe(I), paste=about(maybe(S), "The paste's name"), bake=about(maybe(I), "What a bake was set to, °C"), started=about(I, "Unix time, 0 if unknown"), startedLocal=LOCAL,
         result=ref("Result"), seconds=I, peak=about(maybe(N), "Highest temperature, °C"), melted=about(maybe(I), "Seconds above the paste's melting point"), report=maybe(ref("Report")), notes=S,

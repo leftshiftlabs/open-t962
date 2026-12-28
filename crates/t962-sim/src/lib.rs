@@ -11,6 +11,10 @@ pub use world::{World, request};
 fn go(w: &mut World, keys: &[Key], ms: u32) {
     for k in keys {
         w.key(*k);
+        // The panel holds on to a switch of Wi-Fi for a second.
+        if w.app.screen == Screen::Wifi && *k == Key::F1 {
+            settle(w, 1200)
+        }
         w.step(400, 0);
     }
     for _ in 0..ms / 250 {
@@ -92,6 +96,10 @@ pub fn visit(name: &str) -> World {
         }
         "Wi-Fi off" => go(&mut w, &[F3, F4], 0),
         "Wi-Fi set up" => go(&mut w, &[F4, F1], 0),
+        "Wi-Fi turning on" => {
+            go(&mut w, &[F4], 0);
+            w.key(F1)
+        }
         "Wi-Fi networks" => {
             go(&mut w, &[F4, F1, F2], 0);
             settle(&mut w, 1600);
@@ -165,7 +173,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 46] = [
+pub const VIEWS: [&str; 47] = [
     "Boot",
     "Home",
     "Home offline",
@@ -190,6 +198,7 @@ pub const VIEWS: [&str; 46] = [
     "Safe",
     "Fault",
     "Wi-Fi off",
+    "Wi-Fi turning on",
     "Wi-Fi set up",
     "Wi-Fi networks",
     "Wi-Fi typing",

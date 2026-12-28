@@ -15,7 +15,7 @@ use esp_radio::wifi::{
 use t962_link::{Found, Net, NetState};
 use t962_portal::NetCommand;
 
-use crate::{Board, net::SETUP_IP};
+use crate::{Board, net::SETUP_IP, now};
 
 /// 15 dBm, in quarters. At full power many small ESP32-S3 boards can hear the
 /// router well but garble what they send, and never get to join.
@@ -48,6 +48,7 @@ fn bars(rssi: i32) -> u8 {
 
 #[embassy_executor::task]
 pub async fn run(board: &'static Board, mut device: WIFI<'static>, home: Stack<'static>) {
+    let mut failed = 0;
     loop {
         // The radio is off until someone turns it on.
         let mut next = loop {
@@ -61,11 +62,16 @@ pub async fn run(board: &'static Board, mut device: WIFI<'static>, home: Stack<'
             Ok(r) => r,
             Err(e) => {
                 println!("The radio didn't start: {e:?}");
-                Timer::after_secs(5).await;
+                failed += 1;
+                if failed > 2 && now() > 60_000 {
+                    crate::restart(board).await
+                }
+                Timer::after_secs(2).await;
                 let _ = board.radio.try_send(next);
                 continue;
             }
         };
+        failed = 0;
         let _ = radio.set_power_saving(PowerSaveMode::Minimum);
         while next != NetCommand::Off {
             next = match next {
@@ -175,24 +181,15 @@ async fn join(
                 .await
                 .unwrap_or(Err(esp_radio::wifi::WifiError::Other.into()))
         };
-        let mut look = false;
-        let result = {
-            let other = async {
-                loop {
-                    match board.radio.receive().await {
-                        NetCommand::Scan => look = true,
-                        c => return c,
-                    }
-                }
-            };
-            match select(connect, other).await {
-                Either::First(r) => r,
-                Either::Second(c) => return c,
+        let result = match select(connect, board.radio.receive()).await {
+            Either::First(r) => r,
+            // Someone is waiting for the list, so joining can wait.
+            Either::Second(NetCommand::Scan) => {
+                scan(board, radio).await;
+                continue;
             }
+            Either::Second(c) => return c,
         };
-        if look {
-            scan(board, radio).await
-        }
         let state = match result {
             Ok(_) => match stay(board, radio, home, ssid, power).await {
                 Some(c) => return c,

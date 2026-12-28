@@ -15,7 +15,9 @@ The T-962 is a cheap infrared oven for soldering circuit boards. The hardware is
 open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP32-S3 board puts the oven on your Wi-Fi with a web page, an API and one-button updates.
 
 > [!WARNING]
-> **This is new, and it controls a mains heater.** The firmware runs on a real oven, but so far its heat control has only been tested in simulation. Don't trust it with a board you care about yet. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
+> **This is new, and it controls a mains heater.** It has soldered a board on a real oven, but only one oven has run it, and only a few times. A full tray came out with some of the solder not melted. Try your curve on a scrap board first, and check the joints before you do more. Never leave the oven alone while it's on, and be ready to switch it off at the wall.
+>
+> **Give the Wi-Fi board its own USB charger.** On the oven's 5 V supply it kept restarting.
 
 ## What you get
 
@@ -57,7 +59,7 @@ Connect the ESP32 to the 5-pin ISP header on the oven's controller board.
 
 <img src="docs/images/wiring.png" width="640" alt="Wiring: ISP to GPIO42 with a 4.7k resistor to ground, RESET to GPIO41, TX to GPIO1, RX to GPIO2, GND to GND">
 
-Power the Wi-Fi board from its own USB charger. The oven's 5 V supply may not have enough to spare.
+Power the Wi-Fi board from its own USB charger, and don't connect the oven's 5 V to it. The two only share GND.
 
 ### 2. Set up the ESP32
 
