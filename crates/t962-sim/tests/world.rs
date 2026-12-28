@@ -743,3 +743,20 @@ fn runs_say_what_they_were_and_when_in_local_time() {
     }
     assert_eq!(call(&mut w, "PATCH", "/clock", json!({ "zone": "" })).1["zone"], json!(null));
 }
+
+#[test]
+fn the_oven_knows_the_boards_version_after_either_restarts() {
+    let mut w = world();
+    assert_eq!(w.app.board_version, w.app.version);
+    w.restart_oven();
+    run(&mut w, 2000);
+    assert_eq!(w.app.board_version, w.app.version);
+    // The board starts first, and its greeting goes unheard.
+    w.restart_board();
+    run(&mut w, 1400);
+    w.app.board_version = [0; 3];
+    run(&mut w, 1500);
+    w.restart_oven();
+    run(&mut w, 2000);
+    assert_eq!(w.app.board_version, w.app.version);
+}

@@ -280,6 +280,13 @@ impl World {
         }
     }
 
+    /// The oven is switched off and on again.
+    pub fn restart_oven(&mut self) {
+        self.app = App::new();
+        self.oven = Link::new(rand() as u16);
+        self.to_oven.clear()
+    }
+
     /// The power to the Wi-Fi board fails for a moment.
     pub fn restart_board(&mut self) {
         self.board_back = Some(self.now + 1500)

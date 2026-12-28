@@ -199,6 +199,9 @@ pub enum ToOven {
     Watch(bool),
     /// A key pressed on the web page: F1 to F4, then S.
     Key(u8),
+    /// The board's version, in answer to the oven's `Hello`. Its own `Hello` is
+    /// lost when the oven starts later.
+    Version(Version),
 }
 
 /// [`FromOven`] as the bootloader sends it. It has 8 KB to fit in, so it leaves

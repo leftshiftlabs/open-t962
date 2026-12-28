@@ -474,6 +474,7 @@ impl Hub {
                     self.oven_update = None;
                 }
                 self.oven_version = Some(version);
+                let _ = self.link.send(ToOven::Version(VERSION));
                 let _ = self.link.send(ToOven::Net(self.net.clone()));
                 self.tell_password();
                 self.tell_news();
