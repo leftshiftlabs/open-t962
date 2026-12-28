@@ -229,7 +229,7 @@ While it works, a small sun climbs a mountain shaped like a solder curve and lig
 
 ### Replacing the oven's bootloader
 
-The app carries the newest bootloader. If the oven has an older one, the Firmware page offers it as a new loading screen. The Wi-Fi board has to be on 0.2.8 or newer first, because older ones never answer the request. It is never replaced without being asked for.
+The app carries the newest bootloader. If the oven has an older one, an update that someone asked for ends with replacing it. That is left out when the oven is hot, when someone is using the panel, or when the Wi-Fi board last started because its power dipped. Then the Firmware page offers it as a new loading screen. The Wi-Fi board has to be on 0.2.8 or newer first, because older ones never answer the request.
 
 1. The oven has to be idle and below 50 °C. The app asks the board, which first notes in its own flash that a replacement is under way.
 2. The app erases the bootloader and writes the new one, page 0 last, then reads it back. That takes about half a second. The app keeps running all the while, so the heater pin never floats and a failed write is repeated.

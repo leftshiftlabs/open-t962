@@ -578,8 +578,7 @@ impl App {
             }
             (Loading, S) => self.go(Firmware),
             (Loading, F4) if self.temp() <= SAFE && !self.awaits_boot() => {
-                self.boot_asked = Some(self.now);
-                self.say(FromOven::Replace)
+                self.ask_for_boot()
             }
             (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
             (Firmware, F1) if self.board && self.net.state == NetState::Unset => self.wifi_from(Firmware),
@@ -836,6 +835,13 @@ impl App {
                 }
             }
             ToOven::Watch(_) => {}
+            ToOven::Renew => {
+                let free = matches!(self.screen, Screen::Boot | Screen::Home);
+                if self.new_boot && self.board_version >= REPAIRS && free && self.temp() <= SAFE {
+                    self.go(Screen::Loading);
+                    self.ask_for_boot()
+                }
+            }
             ToOven::Replace => self.boot_go = self.screen == Screen::Loading && self.awaits_boot(),
             ToOven::Version(v) => self.board_version = v,
             // A fault has to be looked at where the oven is.
@@ -957,6 +963,11 @@ impl App {
             && self.board_version >= REPAIRS
             && self.online()
             && matches!(self.news, News::Current | News::Unknown)
+    }
+
+    fn ask_for_boot(&mut self) {
+        self.boot_asked = Some(self.now);
+        self.say(FromOven::Replace)
     }
 
     pub(crate) fn awaits_boot(&self) -> bool {
@@ -1202,6 +1213,25 @@ mod tests {
             seen |= 1 << a.screen as u32;
         }
         assert_eq!(seen, (1 << 22) - 1);
+    }
+
+    #[test]
+    fn a_new_bootloader_comes_with_an_update_if_nothing_is_in_its_way() {
+        let after = |change: fn(&mut App)| {
+            let mut a = online();
+            (a.new_boot, a.board_version, a.temp10) = (true, REPAIRS, 300);
+            a.go(Screen::Boot);
+            change(&mut a);
+            a.incoming(ToOven::Renew);
+            (a.outgoing(), a.screen == Screen::Loading)
+        };
+        assert_eq!(after(|_| {}), (Some(FromOven::Replace), true));
+        assert_eq!(after(|a| a.go(Screen::Home)), (Some(FromOven::Replace), true));
+        assert_eq!(after(|a| a.new_boot = false), (None, false));
+        assert_eq!(after(|a| a.temp10 = 600), (None, false));
+        assert_eq!(after(|a| a.board_version = [0, 2, 6]), (None, false));
+        assert_eq!(after(|a| a.go(Screen::Setup)), (None, false), "someone is using the panel");
+        assert_eq!(after(|a| a.start_run()).1, false);
     }
 
     #[test]

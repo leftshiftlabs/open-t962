@@ -210,6 +210,9 @@ pub enum ToOven {
     Step { step: u8, steps: u8, doing: Doing },
     /// Answers [`FromOven::Replace`]: go ahead, a repair is prepared.
     Replace,
+    /// The update someone asked for is in. If it brought a newer bootloader, that
+    /// goes in too.
+    Renew,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

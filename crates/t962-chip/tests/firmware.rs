@@ -705,6 +705,23 @@ fn replaces_its_own_bootloader() {
 }
 
 #[test]
+fn an_update_brings_the_new_bootloader_along() {
+    for (why, comes) in [("power", true), (t962_portal::DIPPED, false)] {
+        let mut r = Rig::with(&first_boot());
+        r.hub.reset = why.into();
+        r.ready();
+        r.flash(&version([9, 8, 7]));
+        r.until(60_000, |r| r.hub.oven_version == Some([9, 8, 7]));
+        r.ms(9000);
+        assert_eq!(r.chip.bus.flash[..0x2000] == built("boot.bin"), comes, "{why}");
+        assert_eq!(r.hub.updated, Some(true));
+        assert_eq!((r.chip.bus.heater_ms, r.chip.bus.watchdog_resets), (1, 0));
+        assert_eq!(r.ask("GET", "/api/v1/status", "").1["activity"], "idle");
+        assert!(!r.hub.needs_repair());
+    }
+}
+
+#[test]
 fn the_board_repairs_a_bootloader_that_was_cut_off() {
     // After erasing, halfway, and with only page 0 missing.
     for pages in [0, 1, 15, 31] {

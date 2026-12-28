@@ -213,6 +213,8 @@ pub struct Hub {
     pub zone: Option<String>,
     was_alive: bool,
     pub(crate) mend: Mend,
+    /// An update someone asked for is going in, and when it was done.
+    renew: Option<Option<u32>>,
     pub(crate) cooldown: Cooldown,
     /// When the last status came.
     told: u32,
@@ -267,6 +269,7 @@ impl Hub {
             zone: None,
             was_alive: false,
             mend: Mend::default(),
+            renew: None,
             cooldown: Cooldown::new(),
             told: 0,
             heated: 0,
@@ -522,6 +525,16 @@ impl Hub {
             let _ = self.link.send(ToOven::Replace);
         }
         self.poll_updates(staging);
+        // By now the oven has read its sensors.
+        if let Some(Some(t)) = self.renew
+            && now.wrapping_sub(t) > 2000
+        {
+            self.renew = None;
+            // If the power is weak, someone has to be there and ask for it.
+            if self.reset != DIPPED && self.status.activity == Activity::Idle {
+                let _ = self.link.send(ToOven::Renew);
+            }
+        }
         // Messages get lost when either side restarts at the wrong moment.
         if now.wrapping_sub(self.net_told) > NET_AGAIN && self.oven_version.is_some() && self.link.room() > 6 {
             self.net_told = now;
@@ -551,6 +564,7 @@ impl Hub {
                 self.oven_update = None;
                 self.updates.steps = 0;
                 self.updated = Some(false);
+                self.renew = None;
             }
         }
         let ago = |t: Option<u32>| t.map_or(u32::MAX, |t| now.wrapping_sub(t));
@@ -609,6 +623,7 @@ impl Hub {
         self.updated = None;
         self.update_begun = self.now;
         self.oven_update = Some((h, u32::MAX));
+        self.renew = Some(None);
         let _ = self.link.send(ToOven::UpdateBegin(h));
     }
 
@@ -628,6 +643,7 @@ impl Hub {
                 {
                     self.updated = Some(version == h.version);
                     self.oven_update = None;
+                    self.renew = self.renew.filter(|_| version == h.version).map(|_| Some(self.now));
                     self.updates.steps = 0;
                 }
                 self.oven_version = Some(version);
@@ -699,6 +715,7 @@ impl Hub {
                     self.oven_update = None;
                     self.updates.steps = 0;
                     self.updated = Some(false);
+                    self.renew = None;
                 }
             }
             FromOven::Slot { slot, curve } => self.slot_changed(slot, curve),
