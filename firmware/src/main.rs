@@ -12,6 +12,7 @@ extern crate alloc;
 mod bridge;
 mod console;
 mod disk;
+mod export;
 mod net;
 mod radio;
 mod update;

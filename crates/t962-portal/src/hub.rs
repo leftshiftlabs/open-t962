@@ -1,4 +1,4 @@
-use crate::{Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles};
+use crate::{Export, Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles};
 use alloc::{format, string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 use t962_link::image::Header;
@@ -118,6 +118,7 @@ pub struct Hub {
     pub updated: Option<bool>,
     update_begun: u32,
     pub updates: Updates,
+    pub(crate) export: Export,
     was_alive: bool,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
@@ -160,6 +161,7 @@ impl Hub {
             updated: None,
             update_begun: 0,
             updates: Updates::default(),
+            export: Export::default(),
             was_alive: false,
             heated: 0,
             power: [0; 3],
@@ -207,6 +209,7 @@ impl Hub {
             _ if key == "sessions" => self.sessions = serde_json::from_slice(value).unwrap_or_default(),
             _ if key == "updates" => self.updates.automatic = value != b"off",
             _ if key == "trial" => self.updates.trial = serde_json::from_slice(value).ok(),
+            _ if key == "export" || key == "exported" => self.load_export(key, value),
             _ if key == "wifi" => self.wifi = serde_json::from_slice(value).unwrap_or_default(),
             _ => {}
         }
@@ -618,9 +621,10 @@ impl Hub {
         self.refusal = None;
         self.heated = self.now;
         self.power = [0; 3];
-        let last = self.runs.iter().map(|r| r.id).max().unwrap_or(0);
+        let id = self.next_run();
+        self.export_from(id);
         self.current = Some(Run {
-            id: last + 1,
+            id,
             name,
             profile,
             paste,
@@ -637,11 +641,20 @@ impl Hub {
         });
     }
 
+    pub(crate) fn next_run(&self) -> u32 {
+        self.runs.iter().map(|r| r.id).max().unwrap_or(0) + 1
+    }
+
     fn sample(&mut self) {
+        let unix = self.unix();
         let Some(r) = &mut self.current else {
             return;
         };
         let s = &self.status;
+        // The clock was set after the run began.
+        if r.started == 0 && unix > 0 {
+            r.started = unix.saturating_sub(s.ran as u64)
+        }
         for (sum, v) in self.power.iter_mut().zip([s.heat as u32, s.fan as u32, 1]) {
             *sum += v
         }

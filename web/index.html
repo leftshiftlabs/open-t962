@@ -325,9 +325,9 @@ const pages = {
   },
 
   async settings() {
-    const [wifi, access, up] = await Promise.all([api("GET", "/wifi"), api("GET", "/access"), api("GET", "/updates")]);
+    const [wifi, access, up, ex] = await Promise.all([api("GET", "/wifi"), api("GET", "/access"), api("GET", "/updates"), api("GET", "/export")]);
     const s = await api("GET", "/settings").catch(() => null);
-    const rows = [["leftGain", "Left sensor gain", .1, 1.9, .01], ["rightGain", "Right sensor gain", .1, 1.9, .01], ["leftOffset", `Left sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["rightOffset", `Right sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["fanMinimum", "Slowest fan, 0 to 254. Off under 26", 0, 254, 1], ["finishBeep", "Beep when done, seconds", 0, 25.4, .1]];
+    const rows = [["leftGain", "Left sensor gain", .1, 1.9, .01], ["rightGain", "Right sensor gain", .1, 1.9, .01], ["leftOffset", `Left sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["rightOffset", `Right sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["fanMinimum", "Fan while heating, 0 (off) to 254", 0, 254, 1], ["finishBeep", "Beep when done, seconds", 0, 25.4, .1]];
     main.innerHTML = `<div class="head"><h1>Settings</h1></div><div class="two"><div>
       <form id="oven"><h2>Oven</h2>${s ? `<div class="fields" style="margin-top:12px">${s.fahrenheit == null ? "" : `<label class="wide">Show temperatures in<select name="fahrenheit"><option value="false">Celsius</option><option value="true" ${s.fahrenheit ? "selected" : ""}>Fahrenheit</option></select></label>`}${rows.map(([k, n, a, b, st]) => `<label>${n}<input name="${k}" type="number" min="${a}" max="${b}" step="${st}" data-c="${s[k]}" value="${k.endsWith("Offset") ? rate(s[k]) : s[k]}" required></label>`).join("")}</div><div class="acts"><button>Save settings</button></div>` : '<p class="soft">The oven isn\'t answering.</p>'}</form>
       <section style="margin-top:40px"><h2>Firmware</h2><div id="fw"></div>
@@ -337,7 +337,9 @@ const pages = {
       <div><section><h2>Wi-Fi</h2><p style="margin-top:8px">${wifi.state === "online" ? `Connected to <b>${esc(wifi.ssid)}</b><br><span class="soft">${wifi.address} or t962.local</span>` : esc(wifi.state)}</p><p class="soft small" style="margin-top:8px">To change it, press F4 on the oven.</p></section>
       <section style="margin-top:32px"><h2>Password mode</h2><p style="margin-top:8px">${access.password ? "On. This page and the API need the password." : "Off. Anyone on your Wi-Fi can use this page and the API."}</p><p class="soft small" style="margin-top:8px">Turn it on or off, or get a new password, on the oven: press F4 for Wi-Fi, then F4 again for Pass.</p>${access.password ? '<div class="acts"><button id="out">Sign out</button></div>' : ""}</section>
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
-      <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">Claude Code, Codex, Cursor and others can plan profiles, start runs and read the results.</p><div class="acts" style="padding-top:14px"><a class="btn" href="#assistants">Set up an assistant</a></div></section></div></div>`;
+      <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">Claude Code, Codex, Cursor and others can plan profiles, start runs and read the results.</p><div class="acts" style="padding-top:14px"><a class="btn" href="#assistants">Set up an assistant</a></div></section>
+      <section style="margin-top:32px"><h2>OpenTelemetry</h2><p style="margin-top:8px">Sends every run to a collector, so you can chart it in Grafana, Prometheus and others.</p><form id="otel"></form></section></div></div>`;
+    telemetry(ex);
     if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
     if ($("out")) $("out").onclick = attempt(async () => { await api("POST", "/logout"); gate() });
     let file = null;
@@ -478,6 +480,21 @@ function edit(id) {
   shape(); preview();
 }
 let sessionCopy = 0;
+const telemetry = e => {
+  const el = $("otel"), at = e.sent && new Date(e.sent * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const draw = e => { telemetry(e); if (e.sending) wait() };
+  const wait = async () => { for (let n = 0; n < 20 && el.isConnected; n++) { await new Promise(f => setTimeout(f, 1000)); const now = await api("GET", "/export").catch(() => null); if (now && !now.sending) return el.isConnected && telemetry(now) } };
+  const ask = what => attempt(async () => { const r = await api("POST", "/export/" + what); if (what === "runs") say(`Sending ${r.sending} ${r.sending === 1 ? "run" : "runs"}`); draw(await api("GET", "/export")) });
+  el.innerHTML = `<div class="fields" style="margin-top:14px"><label class="wide">Collector's address<input name="url" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="300" placeholder="http://192.168.1.10:4318" value="${esc(e.url || "")}" required></label>
+    <label class="wide">Header to sign in with, if it needs one<input name="header" type="password" autocomplete="off" maxlength="1024" placeholder="${e.header ? esc(e.header) + " is saved" : "Authorization: Basic ..."}"></label></div>
+    ${e.url?.startsWith("https") ? '<p class="soft small" style="margin-top:10px">The connection is encrypted, but the oven can\'t check that it reached the right server. Use a key that can only write metrics.</p>' : ""}
+    <p role="status" style="margin-top:12px">${!e.url ? "" : e.sending ? "Sending a reading" : (e.problem ? `<span class="bad">${esc(e.problem)}</span>` : at ? "Working." : "") + (at ? ` <span class="soft">Last sent ${at}.</span>` : "")}</p>
+    <div class="acts" style="padding-top:14px"><button>${e.url ? "Save" : "Start sending"}</button>${e.url ? '<button type="button" id="ping">Send a test</button><button type="button" id="past">Send past runs</button><button type="button" class="plain" id="mute">Stop sending</button>' : ""}</div>`;
+  el.onsubmit = attempt(async () => { const h = el.header.value.trim(); draw(await api("PATCH", "/export", { url: el.url.value, ...(h && { header: h }) })) });
+  if (!e.url) return;
+  $("ping").onclick = ask("test"); $("past").onclick = ask("runs");
+  $("mute").onclick = attempt(async () => { telemetry(await api("PATCH", "/export", { url: "" })); say("Stopped sending") });
+};
 const sure = (b, word, f) => { const was = b.textContent; b.onclick = () => { b.textContent = word; b.classList.add("bad"); const t = setTimeout(() => { b.textContent = was; b.classList.remove("bad"); sure(b, word, f) }, 4000); b.onclick = attempt(async () => { clearTimeout(t); await f() }) } };
 
 function editPaste(id) {

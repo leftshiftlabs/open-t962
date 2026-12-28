@@ -20,14 +20,14 @@ use t962_portal::{
     sniff,
 };
 
-use crate::{Board, disk::SECTOR, web::Busy};
+use crate::{Board, disk::SECTOR, export, web::Busy};
 
-const WAIT: Duration = Duration::from_secs(15);
+pub const WAIT: Duration = Duration::from_secs(15);
 /// The largest record a server may send, and room to unpack it.
-const RECORD: usize = 16640;
-const ROOM: usize = 48 * 1024;
+pub const RECORD: usize = 16640;
+pub const ROOM: usize = 48 * 1024;
 
-type Result<T, E = &'static str> = core::result::Result<T, E>;
+pub type Result<T, E = &'static str> = core::result::Result<T, E>;
 
 /// The hardware's random numbers. True random while the radio is on.
 struct Dice(Rng);
@@ -89,6 +89,14 @@ pub async fn run(board: &'static Board, home: Stack<'static>) {
                 }
             }
             None => {}
+        }
+        // Here, so it never needs memory for a secure connection while a
+        // download has one.
+        let readings = board.hub.borrow_mut().to_send();
+        if let Some(p) = readings {
+            let answer = export::send(home, &p).await;
+            drop(p);
+            board.hub.borrow_mut().sent(answer)
         }
     }
 }
@@ -215,6 +223,24 @@ async fn get(home: Stack<'static>, url: &str, each: &mut dyn FnMut(&[u8]) -> Res
     Err("GitHub sent the board in circles.")
 }
 
+/// Encrypts a connection. The server's certificate isn't checked.
+pub async fn secure<'a, 'b>(
+    socket: &'a mut TcpSocket<'b>,
+    records: &'a mut [u8],
+    out: &'a mut [u8],
+    host: &str,
+) -> Option<TlsConnection<'a, &'a mut TcpSocket<'b>, Aes128GcmSha256>> {
+    let config = TlsConfig::new().with_server_name(host).enable_rsa_signatures();
+    let mut tls = TlsConnection::new(socket, records, out);
+    match with_timeout(WAIT, tls.open(TlsContext::new(&config, Dice(Rng::new())))).await {
+        Ok(Ok(())) => Some(tls),
+        other => {
+            println!("TLS: {other:?}");
+            None
+        }
+    }
+}
+
 /// One request. Returns the address to try next, if the server gives one.
 async fn ask(
     home: Stack<'static>,
@@ -232,15 +258,7 @@ async fn ask(
     let ip = with_timeout(WAIT, home.dns_query(host, DnsQueryType::A)).await;
     let ip = *ip.ok().and_then(|r| r.ok()).as_ref().and_then(|r| r.first()).ok_or("GitHub can't be found. Is there internet?")?;
     socket.connect(IpEndpoint::new(ip, 443)).await.map_err(|_| "GitHub doesn't answer.")?;
-    let config = TlsConfig::new().with_server_name(host).enable_rsa_signatures();
-    let mut tls = TlsConnection::new(socket, records, out);
-    with_timeout(WAIT, tls.open(TlsContext::new(&config, Dice(Rng::new()))))
-        .await
-        .map_err(|_| "GitHub took too long to answer.")?
-        .map_err(|e| {
-            println!("TLS: {e:?}");
-            "No secure connection to GitHub."
-        })?;
+    let mut tls = secure(socket, records, out, host).await.ok_or("No secure connection to GitHub.")?;
     let ask = async {
         for part in ["GET /", path, " HTTP/1.1\r\nHost: ", host, "\r\nUser-Agent: open-t962\r\nConnection: close\r\n\r\n"] {
             tls.write_all(part.as_bytes()).await?

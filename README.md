@@ -128,6 +128,18 @@ To connect one, open **Settings** on the oven's web page and press **Set up an a
 
 An assistant can turn the heater on, so stay by the oven when you use one.
 
+### Send readings to OpenTelemetry
+
+The oven can send every reading to your own dashboards as it runs: planned and measured temperature, both sensors, heater, fan and the board's memory. Open **Settings**, **OpenTelemetry**, and enter the address of anything that takes OTLP over HTTP, such as an OpenTelemetry Collector. For a hosted service, add the header it gives you.
+
+Runs are recorded on the oven first and sent from there, so a server that's down for a while still gets them later. Prometheus takes them directly if you start it with `--web.enable-otlp-receiver` and use `http://your-server:9090/api/v1/otlp/v1/metrics`. To let it accept runs that arrive late, add this to its configuration:
+
+```yaml
+storage:
+  tsdb:
+    out_of_order_time_window: 30d
+```
+
 ## Build it yourself
 
 You need Rust and Python 3. This runs the whole thing on your computer, with a simulated oven, at http://localhost:8620:

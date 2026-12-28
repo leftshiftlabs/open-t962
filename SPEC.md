@@ -134,6 +134,23 @@ Everything the web page does goes through `/api/v1`. AI assistants use the same 
 | Changes from another website's page are refused, and so are unknown host names | Otherwise any page you visit could start the oven, even with password mode off |
 | Traffic is plain HTTP | Browsers don't trust certificates for home addresses. Use it on a network you trust |
 
+### Sending readings out
+
+With an address set in `/export`, the board posts readings as OTLP/HTTP JSON to an OpenTelemetry Collector or anything else that takes it.
+
+| Metric | Unit |
+|---|---|
+| `t962.temperature.measured`, `t962.temperature.target` | Cel |
+| `t962.temperature.sensor`, with `t962.sensor` = `left` or `right` | Cel |
+| `t962.heater.power`, `t962.fan.speed` | 1 |
+| `t962.board.uptime`, `t962.board.memory.free` | s, By |
+
+- During a run it sends every sample, in batches of 10, with `t962.run.id` and `t962.run.name` on each. When idle it sends one reading a minute.
+- Samples come from the stored run, so nothing is lost while the server is away. It tries again after 10 seconds, then less often, up to every 5 minutes. `/export/runs` sends the stored runs again.
+- Data that the server refuses is dropped, and Settings shows why.
+- The header is a secret. It can be set but not read back, and it's forgotten when the address moves to another server.
+- `.local` names don't work, because the board has no way to look them up.
+
 ## 7. Updates
 
 There are two ways in: install the newest release from GitHub, or drop a file on the Settings page (or post it to `/api/v1/updates`). Either way the board checks the file before changing anything, and nothing is updated during a run.

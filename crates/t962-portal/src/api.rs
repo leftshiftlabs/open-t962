@@ -590,6 +590,31 @@ impl Hub {
                 Ok(out)
             }
             ("GET", "password", None, _) => ok(json!({ "password": self.password })),
+            ("GET", "export", None, _) => ok(self.export_json()),
+            ("PATCH", "export", None, _) => {
+                #[derive(serde::Deserialize)]
+                struct To {
+                    url: Option<String>,
+                    header: Option<String>,
+                }
+                let t: To = parse(r)?;
+                self.set_export(t.url.as_deref(), t.header.as_deref()).map_err(|e| (422, e.into()))?;
+                ok(self.export_json())
+            }
+            ("POST", "export", Some(what @ ("test" | "runs")), None) => {
+                if self.export_json()["url"].is_null() {
+                    return no(409, "Give the collector's address first.");
+                }
+                if !self.online() {
+                    return no(503, "The oven isn't on a network.");
+                }
+                with(202, if what == "runs" {
+                    json!({ "sending": self.export_again() })
+                } else {
+                    self.test_export();
+                    json!({ "sending": true })
+                })
+            }
             ("GET", "updates", None, _) => ok(self.updates_json()),
             ("PATCH", "updates", None, _) => {
                 let v: Value = parse(r)?;
@@ -748,18 +773,18 @@ fn tracking(r: &Run) -> Option<Tracking> {
     (n > 0).then(|| Tracking { average: tenth(sum / n as f32), worst: tenth(worst.1), at: worst.0 })
 }
 
-fn plan_of(r: &Run) -> Vec<u16> {
+pub(crate) fn plan_of(r: &Run) -> Vec<u16> {
     match r.bake {
         Some(t) => vec![t; (r.samples.len() * r.step as usize).div_ceil(10) + 1],
         None => r.planned.clone(),
     }
 }
 
-fn sides(r: &Run) -> [Vec<i16>; 2] {
+pub(crate) fn sides(r: &Run) -> [Vec<i16>; 2] {
     [2, -2].map(|k| r.samples.iter().zip(&r.apart).map(|(&t, &a)| t + a as i16 * k).collect())
 }
 
-fn planned(temps: &[u16], secs: usize) -> Option<f32> {
+pub(crate) fn planned(temps: &[u16], secs: usize) -> Option<f32> {
     let i = secs / 10;
     let a = *temps.get(i)? as f32;
     let b = temps.get(i + 1).map_or(a, |&b| b as f32);

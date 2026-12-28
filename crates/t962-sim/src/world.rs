@@ -4,7 +4,7 @@ use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
 use t962_link::{Found, FromOven, Link, Net, NetState, ToOven};
 use t962_portal::release::{File, Release};
-use t962_portal::{Body, Fetch, Hub, NetCommand, Package, Request, Response, Staging, VERSION, sniff};
+use t962_portal::{Body, Fetch, Hub, NetCommand, Package, Post, Reply, Request, Response, Staging, VERSION, sniff};
 use t962_ui::{App, Fb, Key, Screen};
 
 const TICK: u32 = 10;
@@ -70,6 +70,8 @@ pub struct World {
     pub released: Option<[u8; 3]>,
     /// What the board is getting from there, since when.
     fetch: Option<(u32, Fetch)>,
+    /// Answers what is sent to a collector. An error is one that can't be reached.
+    pub collector: Box<dyn FnMut(&Post) -> Result<Vec<u8>, &'static str>>,
     slot: u32,
     /// The next firmware for the board won't start.
     pub dud: bool,
@@ -112,6 +114,7 @@ impl World {
             board_update: None,
             released: Some(VERSION),
             fetch: None,
+            collector: Box::new(|_| Ok(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".into())),
             slot: 0,
             dud: false,
             booted: 0,
@@ -309,6 +312,14 @@ impl World {
             self.fetch = Some((self.now, f))
         }
         self.fetch();
+        if let Some(p) = self.hub.to_send() {
+            let mut reply = Reply::default();
+            let answer = (self.collector)(&p).map(|b| {
+                reply.read(&b);
+                reply
+            });
+            self.hub.sent(answer)
+        }
         if let Some(t0) = self.board_update {
             let p = (self.now - t0) / 40;
             if p > 100 {

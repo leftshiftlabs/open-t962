@@ -1,9 +1,10 @@
 //! Serves the oven's web page, API and docs from this computer, with a
 //! simulated oven behind them.
 
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant, SystemTime};
-use t962_portal::{Asset, Body, Request as Ask};
+use t962_portal::{Asset, Body, Post, Request as Ask};
 use t962_sim::World;
 use t962_ui::{Fault, Key};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -88,6 +89,24 @@ fn answer(w: &mut World, speed: &mut u32, mut r: Request) -> Result<(), Error> {
     Ok(r.respond(out)?)
 }
 
+/// Really sends it, so a collector on this computer can be tried.
+fn send(p: &Post) -> Result<Vec<u8>, &'static str> {
+    if p.secure {
+        return Err("The simulated oven only sends to http addresses.");
+    }
+    let go = || -> std::io::Result<Vec<u8>> {
+        let to = (p.host.as_str(), p.port).to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or(std::io::ErrorKind::NotFound)?;
+        let mut s = TcpStream::connect_timeout(&to, Duration::from_millis(500))?;
+        s.set_read_timeout(Some(Duration::from_secs(2)))?;
+        s.write_all(p.head().as_bytes())?;
+        s.write_all(p.body.as_bytes())?;
+        let mut out = Vec::new();
+        s.read_to_end(&mut out)?;
+        Ok(out)
+    };
+    go().map_err(|_| "The collector doesn't answer.")
+}
+
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let port: u16 = args.first().map_or(Ok(8620), |p| p.parse())?;
@@ -96,6 +115,7 @@ fn main() -> Result<(), Error> {
 
     let clock = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut w = World::new(clock() as u32);
+    w.collector = Box::new(send);
     w.set_clock(clock());
     w.hub.join("Workshop", "correct horse");
     let (mut last, mut speed) = (Instant::now(), 1);

@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use t962_link::{News, image::Header};
 use t962_portal::{Body, Hub, OPENAPI, Request, Response};
 use t962_sim::{World, request};
@@ -194,7 +195,7 @@ fn password_mode_guards_everything_but_stop() {
             routes += 1;
         }
     }
-    assert_eq!(routes, 36);
+    assert_eq!(routes, 40);
 
     let ask = |w: &mut World, key: &str, cookie: &str| {
         w.serve(&Request { api_key: key, cookie, ..request("GET", "/api/v1/status", b"") }).status
@@ -505,4 +506,161 @@ fn an_update_signs_nobody_out() {
     // Signing out lasts as well.
     w.serve(&Request { cookie: &cookie, ..request("POST", "/api/v1/logout", b"") });
     assert_eq!(ask(&mut w), 401);
+}
+
+/// Every request a collector gets, with its answers taken from the front.
+fn collector(w: &mut World, answers: &[&'static str]) -> Rc<RefCell<Vec<Value>>> {
+    let got = Rc::new(RefCell::new(Vec::new()));
+    let (log, mut answers) = (got.clone(), VecDeque::from(answers.to_vec()));
+    w.collector = Box::new(move |p| match answers.pop_front().unwrap_or("200 OK") {
+        "" => Err("The collector doesn't answer."),
+        a => {
+            let good = a.starts_with('2') && !a.contains("rejected");
+            if good {
+                log.borrow_mut().push(serde_json::from_str(&p.body).unwrap());
+            }
+            let (status, body) = a.split_once('|').unwrap_or((a, "{}"));
+            Ok(format!("HTTP/1.1 {status}\r\n\r\n{body}").into_bytes())
+        }
+    });
+    got
+}
+
+/// Run number, metric, sensor, time and value of everything that arrived.
+fn arrived(got: &RefCell<Vec<Value>>) -> Vec<(u32, String, String, u64, f64)> {
+    let mut out = Vec::new();
+    for v in got.borrow().iter() {
+        for m in v["resourceMetrics"][0]["scopeMetrics"][0]["metrics"].as_array().unwrap() {
+            for p in m["gauge"]["dataPoints"].as_array().unwrap() {
+                let of = |key: &str| p["attributes"].as_array().unwrap().iter().find(|a| a["key"] == key).map(|a| a["value"].clone());
+                let run = of("t962.run.id").map_or(0, |v| v["intValue"].as_str().unwrap().parse().unwrap());
+                let sensor = of("t962.sensor").map_or(String::new(), |v| v["stringValue"].as_str().unwrap().into());
+                let nanos: u64 = p["timeUnixNano"].as_str().unwrap().parse().unwrap();
+                out.push((run, m["name"].as_str().unwrap().into(), sensor, nanos / 1_000_000_000, p["asDouble"].as_f64().unwrap()))
+            }
+        }
+    }
+    out
+}
+
+/// Every sample of a run arrived once, in order, with the values on record.
+fn whole(w: &mut World, got: &RefCell<Vec<Value>>, id: u32) {
+    let r = get(w, &format!("/runs/{id}"));
+    let (start, step) = (r["started"].as_u64().unwrap(), r["step"].as_u64().unwrap());
+    let all = arrived(got);
+    for (name, sensor, key, scale) in [
+        ("t962.temperature.measured", "", "samples", 10.0),
+        ("t962.temperature.sensor", "left", "left", 10.0),
+        ("t962.temperature.sensor", "right", "right", 10.0),
+        ("t962.heater.power", "", "heat", 100.0),
+        ("t962.fan.speed", "", "fan", 100.0),
+    ] {
+        let sent: Vec<_> = all.iter().filter(|a| (a.0, &*a.1, &*a.2) == (id, name, sensor)).map(|a| (a.3, (a.4 * scale).round() as i64)).collect();
+        let kept: Vec<_> = r[key].as_array().unwrap().iter().enumerate().map(|(i, v)| (start + i as u64 * step, v.as_i64().unwrap())).collect();
+        assert_eq!(sent, kept, "run {id} {name} {sensor}");
+    }
+}
+
+fn exporting(answers: &[&'static str]) -> (World, Rc<RefCell<Vec<Value>>>) {
+    let mut w = world();
+    w.set_clock(1_800_000_000);
+    let got = collector(&mut w, answers);
+    let (status, v) = call(&mut w, "PATCH", "/export", json!({"url": "192.168.1.10", "header": "X-Key: secret"}));
+    assert_eq!((status, &v["url"], &v["header"]), (200, &json!("http://192.168.1.10:4318/v1/metrics"), &json!("X-Key")));
+    assert!(!v.to_string().contains("secret"));
+    (w, got)
+}
+
+fn bake(w: &mut World, secs: u32) {
+    assert_eq!(call(w, "POST", "/bake", json!({"temp": 60, "minutes": 5})).0, 202);
+    run(w, 500);
+    heat(w, secs);
+    call(w, "POST", "/stop", Value::Null);
+    run(w, 1000);
+}
+
+#[test]
+fn readings_go_to_a_collector_during_a_run_and_between_runs() {
+    let (mut w, got) = exporting(&[]);
+    run(&mut w, 500);
+    let v = get(&mut w, "/export");
+    assert_eq!((&v["sending"], &v["problem"]), (&json!(false), &Value::Null));
+    assert!(v["sent"].as_u64() >= Some(1_800_000_000));
+    assert!(arrived(&got).iter().any(|a| a.0 == 0 && a.1 == "t962.temperature.measured"));
+    assert!(arrived(&got).iter().any(|a| a.1 == "t962.board.uptime"));
+    let before = got.borrow().len();
+    run(&mut w, 130_000);
+    assert_eq!(got.borrow().len(), before + 2, "one a minute");
+
+    bake(&mut w, 200);
+    let id = get(&mut w, "/runs")[0]["id"].as_u64().unwrap() as u32;
+    whole(&mut w, &got, id);
+    assert!(arrived(&got).iter().any(|a| a.0 == id && a.1 == "t962.temperature.target" && a.4 == 60.0));
+
+    assert_eq!(call(&mut w, "PATCH", "/export", json!({"url": ""})).1["url"], Value::Null);
+    let before = got.borrow().len();
+    bake(&mut w, 60);
+    assert_eq!(got.borrow().len(), before, "off");
+    assert_eq!(call(&mut w, "POST", "/export/test", Value::Null).0, 409);
+}
+
+#[test]
+fn a_collector_that_was_away_gets_what_it_missed() {
+    let (mut w, got) = exporting(&["", "503 Busy", "401 No", "200 OK"]);
+    run(&mut w, 100);
+    assert_eq!(get(&mut w, "/export")["problem"], "The collector doesn't answer.");
+    bake(&mut w, 100);
+    bake(&mut w, 100);
+    run(&mut w, 100_000);
+    assert_eq!(get(&mut w, "/export")["problem"], Value::Null);
+    let ids: Vec<u32> = get(&mut w, "/runs").as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap() as u32).collect();
+    assert_eq!(ids.len(), 2);
+    for &id in &ids {
+        whole(&mut w, &got, id)
+    }
+
+    // A restart doesn't send them twice, and the address is kept.
+    w.restart_board();
+    run(&mut w, 8000);
+    for &id in &ids {
+        whole(&mut w, &got, id)
+    }
+    // Asked for, they all go again. A new run with a deleted one's number goes too.
+    got.borrow_mut().clear();
+    assert_eq!(call(&mut w, "POST", "/export/runs", Value::Null).1["sending"], 2);
+    run(&mut w, 5000);
+    for &id in &ids {
+        whole(&mut w, &got, id)
+    }
+    assert_eq!(call(&mut w, "DELETE", &format!("/runs/{}", ids[0]), Value::Null).0, 200);
+    got.borrow_mut().clear();
+    bake(&mut w, 50);
+    assert_eq!(get(&mut w, "/runs")[0]["id"], ids[0]);
+    whole(&mut w, &got, ids[0]);
+}
+
+#[test]
+fn readings_a_collector_refuses_are_not_sent_again() {
+    let refused = r#"200 OK|{"partialSuccess":{"rejectedDataPoints":"7","errorMessage":"too old"}}"#;
+    let (mut w, got) = exporting(&["400 Bad|{\"message\":\"out of order\"}", refused]);
+    run(&mut w, 1000);
+    assert_eq!(get(&mut w, "/export")["problem"], "The collector answered 400. out of order");
+    assert!(got.borrow().is_empty());
+    run(&mut w, 61_000);
+    assert_eq!(get(&mut w, "/export")["problem"], "The collector turned down 7 readings. too old");
+    run(&mut w, 61_000);
+    assert_eq!(get(&mut w, "/export")["problem"], Value::Null);
+    assert_eq!(got.borrow().len(), 1);
+}
+
+#[test]
+fn a_collectors_key_only_goes_where_it_was_meant_for() {
+    let (mut w, _) = exporting(&[]);
+    let set = |w: &mut World, v: Value| call(w, "PATCH", "/export", v);
+    assert_eq!(set(&mut w, json!({"url": "192.168.1.10/other"})).1["header"], "X-Key");
+    assert_eq!(set(&mut w, json!({"url": "192.168.1.11"})).1["header"], Value::Null);
+    for bad in [json!({"url": "ftp://a"}), json!({"header": "nonsense"}), json!({"header": "A: b\r\nHost: c"})] {
+        assert_eq!(set(&mut w, bad).0, 422);
+    }
+    assert_eq!(get(&mut w, "/export")["url"], "http://192.168.1.11:4318/v1/metrics");
 }
