@@ -2,7 +2,8 @@
 //! the serial line to the oven around it.
 //!
 //! GPIO41 and GPIO42 go to the oven's RESET and ISP pins. Only `bridge.rs` uses
-//! them, on a command over USB: the heater may switch on while the oven is reset.
+//! them, on a command over USB or when the oven can't start by itself: the heater
+//! may switch on while the oven is reset.
 
 #![no_std]
 #![no_main]
@@ -33,7 +34,7 @@ use esp_hal::{
     rng::{Rng, TrngSource},
     timer::timg::{MwdtStage, TimerGroup},
     tsens::TemperatureSensor,
-    uart::{Config, RxConfig, Uart},
+    uart::Uart,
     usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_println::println;
@@ -174,9 +175,7 @@ async fn main(spawner: Spawner) {
         .into_async();
     spawner.spawn(console::run(board, usb).expect("task"));
 
-    // Leaves room for what arrives while a request is answered.
-    let early = RxConfig::default().with_fifo_full_threshold(32);
-    let mut oven = Uart::new(p.UART1, Config::default().with_baudrate(t962_link::BAUD).with_rx(early))
+    let mut oven = Uart::new(p.UART1, bridge::config(t962_link::BAUD))
         .expect("serial")
         .with_rx(p.GPIO1)
         .with_tx(p.GPIO2)
@@ -196,6 +195,9 @@ async fn main(spawner: Spawner) {
         }
         if let Ok(order) = board.bridge.try_receive() {
             bridge::run(board, &mut oven, &mut pins, &mut dog, order).await
+        }
+        if board.hub.borrow().needs_repair() {
+            bridge::repair(board, &mut oven, &mut pins, &mut dog).await
         }
         oven_line(board, &mut oven).await;
         save(board);

@@ -21,6 +21,9 @@ if BUILT:
     OUT = HERE
 SIZE = 128 * 1024
 APP_PAGE, APP = 0x4000, 0x4100
+# Goes up when `oven/src/bin/boot.rs` changes. An oven with a lower one offers to
+# replace its bootloader. The first one had no number.
+BOOT, BOOT_VERSION = 8192, 1
 
 
 def flat(name, start):
@@ -46,18 +49,27 @@ def sum_vectors(image):
 
 
 def build():
-    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=OVEN, check=True)
-    boot, app = sum_vectors(flat("boot", 0)), flat("app", APP)
+    cargo = ["cargo", "build", "--release", "--quiet"]
+    subprocess.run(cargo + ["--bin", "boot", "--bin", "loader"], cwd=OVEN, check=True)
+    boot = sum_vectors(flat("boot", 0))
+    used = len(boot)
+    if used > BOOT - 4:
+        sys.exit("The bootloader has no room left for its number")
+    boot = boot.ljust(BOOT - 4, b"\xff") + struct.pack("<I", BOOT_VERSION)
+    open(f"{OUT}/boot.bin", "wb").write(boot)
+    # The app brings the bootloader along.
+    subprocess.run(cargo + ["--bin", "app"], cwd=OVEN, check=True)
+    app = flat("app", APP)
     app = app.ljust(-(-len(app) // 4) * 4, b"\0")
-    cargo = open(f"{OVEN}/Cargo.toml").read()
-    version = bytes(int(n) for n in cargo.split('version = "')[1].split('"')[0].split("."))
+    manifest = open(f"{OVEN}/Cargo.toml").read()
+    version = bytes(int(n) for n in manifest.split('version = "')[1].split('"')[0].split("."))
     head = b"T962OVEN" + version + b"\x01" + struct.pack("<II", len(app), zlib.crc32(app)) + bytes(8)
     head += struct.pack("<I", zlib.crc32(head))
     image = (boot.ljust(APP_PAGE, b"\xff") + head.ljust(APP - APP_PAGE, b"\xff") + app).ljust(SIZE, b"\xff")
     open(f"{OUT}/oven.t962", "wb").write(head + app)
     open(f"{OUT}/oven-flash.img", "wb").write(image)
     open(f"{OUT}/loader.bin", "wb").write(flat("loader", 0x40000200))
-    print(f"Bootloader {len(boot)} of 8192 bytes, app {len(app)} of {SIZE - APP} bytes")
+    print(f"Bootloader {used} of {BOOT - 4} bytes, app {len(app)} of {SIZE - APP} bytes")
     return image
 
 

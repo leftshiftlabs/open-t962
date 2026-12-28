@@ -164,6 +164,21 @@ pub fn visit(name: &str) -> World {
             settle(&mut w, 2000);
             go(&mut w, &[S], 0)
         }
+        "New loading screen offered" | "New loading screen" | "Loading screen installing" => {
+            w.app.new_boot = true;
+            go(&mut w, &[F3], 0);
+            go(&mut w, &[F2; 8], 0);
+            go(&mut w, &[F4, F1], 0);
+            settle(&mut w, 2000);
+            if name != "New loading screen offered" {
+                go(&mut w, &[F4], 0);
+                settle(&mut w, 3500)
+            }
+            if name == "Loading screen installing" {
+                w.restart_board();
+                w.key(F4)
+            }
+        }
         "Firmware" | "Firmware offline" | "New firmware" | "Firmware not installed" => {
             if !matches!(name, "Firmware" | "Firmware offline") {
                 w.released = Some([0, 9, 0])
@@ -185,7 +200,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 49] = [
+pub const VIEWS: [&str; 52] = [
     "Boot",
     "Home",
     "Home offline",
@@ -235,6 +250,9 @@ pub const VIEWS: [&str; 49] = [
     "Firmware offline",
     "New firmware",
     "Firmware not installed",
+    "New loading screen offered",
+    "New loading screen",
+    "Loading screen installing",
 ];
 
 /// A curve someone made on the panel, so the list has more than built-ins.

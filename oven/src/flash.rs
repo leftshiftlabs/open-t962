@@ -1,6 +1,6 @@
 //! Flash, written by routines in the chip's boot ROM.
 
-use crate::{CLOCK, quiet};
+use crate::{CLOCK, get, quiet};
 
 pub const PAGE: usize = 256;
 
@@ -36,7 +36,14 @@ pub fn write(at: u32, data: &Page) -> Result<(), u32> {
     let s = sector(at);
     rom([50, s, s, 0, 0])?;
     rom([51, at, data.0.as_ptr() as u32, PAGE as u32, CLOCK / 1000])?;
-    if read(at, PAGE) == data.0 { Ok(()) } else { Err(10) }
+    if holds(at, &data.0) { Ok(()) } else { Err(10) }
+}
+
+/// Whether flash has these bytes. Works at address 0 too, where a slice can't
+/// start: the compiler takes that for a null pointer.
+pub fn holds(at: u32, bytes: &[u8]) -> bool {
+    let words = bytes.as_chunks::<4>().0.iter();
+    words.enumerate().all(|(i, w)| get((at + i as u32 * 4) as *mut u32) == u32::from_le_bytes(*w))
 }
 
 /// `at` must be inside the 128 KB of flash.

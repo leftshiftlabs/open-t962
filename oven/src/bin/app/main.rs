@@ -4,6 +4,7 @@
 #![no_std]
 #![no_main]
 
+mod boot;
 mod saved;
 mod tick;
 
@@ -42,6 +43,7 @@ extern "C" fn main() -> ! {
     if let Ok(h) = Header::parse(flash::read(APP_PAGE, 32)) {
         app.version = h.version
     }
+    app.new_boot = boot::is_newer();
     let mut saved = Saved::load(app);
     *link = Link::new(count_start() ^ 0x5A5A);
     lcd::init();
@@ -76,6 +78,9 @@ extern "C" fn main() -> ! {
                     leave = Some(t + 300)
                 }
             }
+        }
+        if app.boot_go {
+            boot::replace()
         }
         app.board_alive(link.alive());
 

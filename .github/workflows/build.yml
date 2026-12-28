@@ -36,6 +36,7 @@ jobs:
           path: |
             oven/target/oven.t962
             oven/target/oven-flash.img
+            oven/target/boot.bin
             oven/target/loader.bin
 
   board:
@@ -49,12 +50,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: firmware -> target }
+        with: { workspaces: "firmware -> target\noven -> target" }
       - name: Get espflash
         run: |
           curl -sSfLo /tmp/espflash.zip https://github.com/esp-rs/espflash/releases/download/v4.5.0/espflash-x86_64-unknown-linux-gnu.zip
           echo "dcd7fd822f247df18966935bbb10c7cb4b700c87172349633e9e323ee2542717  /tmp/espflash.zip" | sha256sum -c
           unzip -oq /tmp/espflash.zip -d "$HOME/.cargo/bin"
+      # The board carries the oven's bootloader, to repair it with.
+      - name: Oven firmware
+        run: python3 tools/oven.py build
       - name: Build
         working-directory: firmware
         run: |

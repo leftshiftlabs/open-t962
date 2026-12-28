@@ -3,6 +3,8 @@
 //! Where the chip's behaviour isn't known it takes the worse case: a heater pin
 //! that isn't an output counts as heater on, and RAM starts as noise.
 
+mod isp;
+
 use armv4t_emu::{Cpu, Exception, Memory, Mode, reg};
 use std::collections::VecDeque;
 use t962_heat::{Drive, Model};
@@ -66,6 +68,12 @@ pub struct Bus {
     channel: usize,
     prepared: Option<(u32, u32)>,
     seed: u32,
+    /// The pin that keeps the chip in its boot ROM is held low.
+    pub isp: bool,
+    /// Speed of the serial port. 0 while the boot ROM waits to measure it.
+    pub baud: u32,
+    /// The boot ROM is running instead of a program in flash.
+    pub isp_mode: Option<isp::Isp>,
 }
 
 pub struct Chip {
@@ -97,6 +105,14 @@ impl Bus {
         self.dog_on = false;
         self.fed = self.now;
         self.prepared = None;
+        self.baud = 0;
+        self.isp_mode = (self.isp || !self.startable()).then(isp::Isp::default);
+    }
+
+    /// The boot ROM starts a program only if its first eight words add up to zero.
+    fn startable(&self) -> bool {
+        let words = self.flash[..32].as_chunks::<4>().0.iter();
+        words.fold(0u32, |sum, w| sum.wrapping_add(u32::from_le_bytes(*w))) == 0
     }
 
     fn pins(&self, port: usize) -> u32 {
@@ -159,6 +175,8 @@ impl Bus {
             }
             0xE000_C000 if self.ulcr & 0x80 == 0 => self.tx.push(v as u8),
             0xE000_C004 if self.ulcr & 0x80 == 0 => self.uier = v,
+            // Every program of ours runs at this speed.
+            0xE000_C000 => self.baud = CYCLES_PER_MS * 1000 / 16 / v,
             0xE000_C00C => self.ulcr = v,
             0xE000_4000 => self.t0ir &= !v,
             0xE000_4004 if v & 2 != 0 => self.timer_from = self.now,
@@ -374,6 +392,9 @@ impl Chip {
             channel: 0,
             prepared: None,
             seed: 0x1234_5678,
+            isp: false,
+            baud: 0,
+            isp_mode: None,
         };
         let mut c = Chip { cpu: Cpu::new(), bus };
         c.power_cycle();
@@ -393,8 +414,15 @@ impl Chip {
     /// Starts a program in RAM, as the boot ROM's `G` command does.
     pub fn run_in_ram(&mut self, program: &[u8]) {
         self.bus.ram[0x200..][..program.len()].copy_from_slice(program);
+        self.bus.isp_mode = None;
         self.bus.memmap = 0;
         self.cpu.reg_set(Mode::User, reg::PC, RAM + 0x200);
+    }
+
+    /// The reset pin was pulled low for a moment.
+    pub fn reset(&mut self) {
+        self.bus.restart();
+        self.cpu = Cpu::new();
     }
 
     /// Bytes that don't fit in the serial port's 16 byte buffer are lost.
@@ -412,6 +440,14 @@ impl Chip {
             return b.pass_ms();
         }
         b.pass_ms();
+        if b.isp_mode.is_some() {
+            if let Some(start) = b.boot_rom() {
+                b.isp_mode = None;
+                b.memmap = 0;
+                self.cpu.reg_set(Mode::User, reg::PC, start);
+            }
+            return;
+        }
         if b.dog_on && b.now - b.fed > b.dog_ms {
             b.watchdog_resets += 1;
             b.rsir |= 4;

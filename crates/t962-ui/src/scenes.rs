@@ -269,6 +269,7 @@ impl App {
             Screen::Password => self.password(fb),
             Screen::Update => self.updating(fb),
             Screen::Firmware => self.firmware(fb),
+            Screen::Loading => self.loading(fb),
         }
     }
 
@@ -617,6 +618,7 @@ impl App {
             _ if !self.board => "Check its power.",
             _ if !self.online() => "Updates need Wi-Fi.",
             News::NotInstalled => "The web page says why.",
+            _ if self.offers_boot() => "New loading screen",
             _ => "",
         };
         match self.news {
@@ -632,8 +634,25 @@ impl App {
             _ => "",
         };
         let third = if self.board && !self.online() && net != NetState::Unset { "Wi-Fi" } else { "" };
-        let last = if new && self.online() { "Install" } else { "" };
+        let last = if new && self.online() || self.offers_boot() { "Install" } else { "" };
         keys(fb, [first, "", third, last], "Back");
+    }
+
+    /// Shows what the new bootloader draws.
+    fn loading(&self, fb: &mut Fb) {
+        let t = self.now / 64 % 238;
+        climbing(fb, climb::place(t.min(238 - t), 119));
+        // The keys would hide most of the mountain.
+        fb.px.rotate_left(1);
+        let (title, hint, last) = match self.boot_asked {
+            Some(_) if self.awaits_boot() => ("Installing", "Leave it plugged in", ""),
+            Some(_) => ("Didn't install", "No answer from the board", "Again"),
+            None if self.temp() > SAFE => ("New loading screen", "Let the oven cool first", ""),
+            None => ("New loading screen", "Takes two seconds", "Install"),
+        };
+        fb.label(&BOLD, title, 2, 10, Left);
+        fb.label(&SMALL, hint, 2, 21, Left);
+        keys(fb, ["", "", "", last], "Back");
     }
 
     fn about(&self, fb: &mut Fb) {

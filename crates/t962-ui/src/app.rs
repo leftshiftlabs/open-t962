@@ -45,6 +45,8 @@ pub enum Screen {
     Password,
     Update,
     Firmware,
+    /// Offers a new bootloader, which draws the picture during updates.
+    Loading,
 }
 
 pub struct Setting {
@@ -122,6 +124,8 @@ const SCAN_MS: u32 = 12_000;
 const UPDATE_MS: u32 = 15_000;
 /// The same while the board restarts between two steps.
 const RESTART_MS: u32 = 90_000;
+/// How long the board may take to agree to a new bootloader.
+const AGREE_MS: u32 = 3000;
 
 pub struct App {
     pub version: link::Version,
@@ -188,6 +192,12 @@ pub struct App {
     pub(crate) step: Option<(u8, u8, Doing)>,
     update_at: u32,
     update_len: u32,
+    /// This firmware brings a newer bootloader than the oven has.
+    pub new_boot: bool,
+    /// When the board was asked to agree to it.
+    pub(crate) boot_asked: Option<u32>,
+    /// It has agreed. The caller writes it at once.
+    pub boot_go: bool,
     out: Deque<FromOven, 4>,
     sync: usize,
     old: Pages,
@@ -253,6 +263,9 @@ impl App {
             step: None,
             update_at: 0,
             update_len: 0,
+            new_boot: false,
+            boot_asked: None,
+            boot_go: false,
             out: Deque::new(),
             sync: SYNCED,
             old: [[0; 128]; 8],
@@ -554,6 +567,15 @@ impl App {
             }
             (Pick, S) => self.go(Home),
             (About | Firmware, S) => self.go(Setup),
+            (Firmware, F4) if self.offers_boot() => {
+                self.boot_asked = None;
+                self.go(Loading)
+            }
+            (Loading, S) => self.go(Firmware),
+            (Loading, F4) if self.temp() <= SAFE && !self.awaits_boot() => {
+                self.boot_asked = Some(self.now);
+                self.say(FromOven::Replace)
+            }
             (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
             (Firmware, F1) if self.board && self.net.state == NetState::Unset => self.wifi_from(Firmware),
             (Firmware, F1) if self.can_rejoin() => self.set_wifi(true),
@@ -804,6 +826,7 @@ impl App {
                 }
             }
             ToOven::Watch(_) => {}
+            ToOven::Replace => self.boot_go = self.screen == Screen::Loading && self.awaits_boot(),
             ToOven::Version(v) => self.board_version = v,
             // A fault has to be looked at where the oven is.
             ToOven::Key(k) => {
@@ -917,6 +940,14 @@ impl App {
 
     pub(crate) fn can_check(&self) -> bool {
         self.online() && self.news != News::Checking
+    }
+
+    pub(crate) fn offers_boot(&self) -> bool {
+        self.new_boot && self.online() && matches!(self.news, News::Current | News::Unknown)
+    }
+
+    pub(crate) fn awaits_boot(&self) -> bool {
+        self.boot_asked.is_some_and(|t| self.now.wrapping_sub(t) < AGREE_MS)
     }
 
     fn busy(&self) -> Option<Refusal> {
@@ -1125,6 +1156,7 @@ mod tests {
         let mut a = App::new();
         let mut fb = Fb::new();
         let keys = [Key::F1, Key::F2, Key::F3, Key::F4, Key::S];
+        a.new_boot = true;
         let mut seen = 0u32;
         for i in 1..90_000u32 {
             let h = crate::gfx::hash(i);
@@ -1140,6 +1172,9 @@ mod tests {
             if a.screen == Screen::Update && h % 50 == 0 {
                 a.go(Screen::Home);
             }
+            if a.screen == Screen::Firmware && h % 50 == 0 {
+                a.go(Screen::Loading);
+            }
             if h % 997 == 0 {
                 a.raise(Fault::TooHot);
             }
@@ -1153,7 +1188,43 @@ mod tests {
             assert!(a.setpoint().is_none_or(|t| t <= 300));
             seen |= 1 << a.screen as u32;
         }
-        assert_eq!(seen, (1 << 21) - 1);
+        assert_eq!(seen, (1 << 22) - 1);
+    }
+
+    #[test]
+    fn a_new_bootloader_needs_a_cool_oven_and_the_board() {
+        use Key::*;
+        let ask = |a: &mut App| {
+            a.key(F4);
+            a.outgoing()
+        };
+        let mut a = online();
+        a.net.state = NetState::Online;
+        a.go(Screen::Firmware);
+        assert_eq!((ask(&mut a), a.screen), (None, Screen::Firmware));
+        a.new_boot = true;
+        a.news = News::New([9, 0, 0]);
+        assert_eq!(ask(&mut a), Some(FromOven::InstallUpdate));
+        a.news = News::Current;
+        assert_eq!((ask(&mut a), a.screen), (None, Screen::Loading));
+        a.incoming(ToOven::Replace);
+        assert!(!a.boot_go, "nobody asked");
+        a.temp10 = 600;
+        assert_eq!(ask(&mut a), None);
+        a.temp10 = 300;
+        assert_eq!(ask(&mut a), Some(FromOven::Replace));
+        assert_eq!(ask(&mut a), None);
+        a.advance(3100, 0, 300);
+        a.incoming(ToOven::Replace);
+        assert!(!a.boot_go, "too late");
+        assert_eq!(ask(&mut a), Some(FromOven::Replace));
+        a.key(S);
+        a.incoming(ToOven::Replace);
+        assert!(!a.boot_go && a.screen == Screen::Firmware);
+        a.key(F4);
+        ask(&mut a);
+        a.incoming(ToOven::Replace);
+        assert!(a.boot_go);
     }
 
     fn online() -> App {

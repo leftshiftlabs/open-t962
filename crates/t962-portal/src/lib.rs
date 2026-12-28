@@ -11,6 +11,7 @@ mod hub;
 mod mcp;
 pub mod names;
 mod profile;
+mod repair;
 pub mod release;
 pub mod slots;
 mod update;
@@ -22,6 +23,7 @@ pub use export::{Export, Post, Reply};
 pub use head::Head;
 pub use hub::{Change, Hub, NetCommand, Staging};
 pub use profile::*;
+pub use repair::{BOOT, ROM_BAUD, Wires, repair};
 pub use updates::{Fetch, Updates};
 pub use update::{Package, SNIFF, sniff};
 

@@ -49,7 +49,7 @@ schemas = {
     "Check": obj("name unit value min max index", name=S, unit=S, value=N, min=N, max=N, index=about(N, "0 is the middle of the window, 100 or -100 is its edge")),
     "Report": about(obj("index within checks", index=about(N, "Process window index. The worst check, and 100 or less is within the window."), within=B, checks=arr(ref("Check"))),
         "How a curve compares with the paste's data sheet"),
-    "Status": obj("online activity temp", online=B, activity={"type": "string", "enum": ["offline", "idle", "reflow", "bake", "cooling", "fault", "updating"]},
+    "Status": obj("online activity temp", online=B, activity={"type": "string", "enum": ["offline", "repairing", "idle", "reflow", "bake", "cooling", "fault", "updating"]},
         fault=maybe(S), problem=about(maybe(S), "Why the oven turned the last request down"), starting=B, temp=about(N, "°C"), sensors=about(arr(N), "Left and right, °C"),
         aim=about(maybe(I), "°C, or null with the heater off"), fahrenheit=about(maybe(B), "Whether the person using the oven reads °F. Values here are °C either way."), zone=about(maybe(S), "The oven's time zone. Null until one is set."), elapsed=about(I, "Seconds"), total=about(I, "Seconds"), heat=about(I, "Percent"), fan=about(I, "Percent"),
         board=about(obj(up=I, started=S, free=I, temp=maybe(N)), "The Wi-Fi board: seconds since it started, why it started, its free memory in bytes, and how hot its chip is in °C"),

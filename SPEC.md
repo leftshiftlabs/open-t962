@@ -58,7 +58,7 @@ In reset and in the chip's ISP mode, P0.8 and P0.9 float. Both are active low, s
 - The app's and bootloader's first instructions drive both pins off.
 - Updates jump between the two without a reset, so the pins never float.
 - The first install loads a small program into the chip's RAM (`loader`), which takes about 2 seconds in ISP mode. It holds the heater off while it reads, erases and writes the flash.
-- The Wi-Fi board never holds RESET to stop the oven. It touches RESET and ISP only for `tools/oven.py`.
+- The Wi-Fi board never holds RESET to stop the oven. It touches RESET and ISP for `tools/oven.py`, and to repair a bootloader that was cut off while it was replaced (section 7).
 
 ## 3. The serial line between the chips
 
@@ -211,7 +211,7 @@ Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of
 
 | Flash | Use |
 |---|---|
-| 0x00000, 8 KB | Bootloader. Never rewritten by an update |
+| 0x00000, 8 KB | Bootloader. The last word is its number. Never rewritten by an update |
 | 0x02000, 8 KB | Saved curves and settings, eight records in turn |
 | 0x04000, 256 bytes | Header of the installed app, written last |
 | 0x04100, 111 KB | App |
@@ -223,14 +223,28 @@ Files start with a 32 byte header: `T962OVEN`, version, board, length, CRC-32 of
 
 An update takes 14 seconds. (Measured) The bootloader also waits for a file when the app has crashed three times in a row, or when S is held at power-on.
 
-While it works, a small sun climbs a mountain shaped like a solder curve and lights it on the way. If no program arrives, the screen says so and the sun walks to and fro. The bootloader has no fonts, so the build draws its words. A new bootloader only gets onto the oven with `tools/oven.py install` over USB.
+While it works, a small sun climbs a mountain shaped like a solder curve and lights it on the way. If no program arrives, the screen says so and the sun walks to and fro. The bootloader has no fonts, so the build draws its words.
+
+### Replacing the oven's bootloader
+
+The app carries the newest bootloader. If the oven has an older one, the Firmware page offers it as a new loading screen. It is never replaced without being asked for.
+
+1. The oven has to be idle and below 50 °C. The app asks the board, which first notes in its own flash that a replacement is under way.
+2. The app erases the bootloader and writes the new one, page 0 last, then reads it back. That takes about half a second. The app keeps running all the while, so the heater pin never floats and a failed write is repeated.
+3. It starts the new bootloader, which starts the app. Once the board hears from it, the note goes.
+
+If the power fails in that half second, the chip can't start by itself. The board finds its note, hears nothing from the oven for 3 seconds, and brings the chip up in its boot ROM through RESET and ISP. It loads `loader`, writes the bootloader from its own copy, reads it back and restarts the oven. Saved curves, settings and the app stay as they are. It tries again until that works, also after another power cut.
+
+During a repair the heater pin floats from the moment the power is back until `loader` runs, which takes the board about 5 seconds plus its own start. That is why the oven has to be cool, and why someone should be near it.
+
+All of this has been tested in the emulator, with the power cut at different points of both the replacement and the repair. **None of it has been tried on a real oven yet.** Whoever changes the bootloader raises `BOOT_VERSION` in `tools/oven.py`.
 
 ## 8. Fit on the oven chip
 
 | | Used | Available |
 |---|---|---|
 | Bootloader | 7.9 KB | 8 KB |
-| App | 88 KB | 111 KB |
+| App, with a copy of the bootloader | 100 KB | 111 KB |
 | RAM, static plus deepest stack | 13.8 KB | 16 KB |
 
 RAM is the tight one. The app checks that the stack hasn't reached its variables, and restarts if it has. The build needs a nightly toolchain and a custom target, because this core has no atomic instructions. There is no Embassy on this chip for the same reason and for the RAM: one loop and one interrupt do the work.

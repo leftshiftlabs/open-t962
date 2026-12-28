@@ -250,6 +250,9 @@ impl World {
                 self.mirror.watch(all, self.now)
             }
             self.app.incoming(m);
+            if self.app.boot_go {
+                self.restarted(self.app.version)
+            }
             if begin && self.app.screen == Screen::Update {
                 self.reboot = Some(self.now + 400);
             }
@@ -271,17 +274,23 @@ impl World {
         let Some(h) = l.header.filter(|h| l.program.len() >= h.len as usize) else {
             return;
         };
-        self.oven = Link::new(rand() as u16);
         if Header::new(h.version, &l.program) == h {
-            let old = std::mem::take(&mut self.app);
-            self.app.version = h.version;
-            self.app.slots = old.slots;
-            self.app.settings = old.settings;
+            self.restarted(h.version);
             self.loader = None;
         } else {
             l.header = None;
+            self.oven = Link::new(rand() as u16);
             let _ = self.oven.send(FromOven::Bootloader);
         }
+    }
+
+    /// The oven's firmware starts again, with what it had saved.
+    fn restarted(&mut self, version: [u8; 3]) {
+        let old = std::mem::take(&mut self.app);
+        self.app.version = version;
+        self.app.slots = old.slots;
+        self.app.settings = old.settings;
+        self.oven = Link::new(rand() as u16);
     }
 
     /// The oven is switched off and on again.

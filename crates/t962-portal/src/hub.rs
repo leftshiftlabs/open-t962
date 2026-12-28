@@ -102,6 +102,24 @@ pub(crate) struct Screen {
     bad: u32,
 }
 
+/// The oven replaces its bootloader by itself. If that is cut off, it can't start
+/// and the board has to write it with [`crate::repair`].
+#[derive(Default)]
+pub(crate) struct Mend {
+    /// It may be half written. Kept in flash until the oven has started again.
+    pub open: bool,
+    /// When the oven was told to go ahead.
+    told: Option<u32>,
+    asked: bool,
+    saved: bool,
+    /// Not before then.
+    next: u32,
+    pub problem: Option<&'static str>,
+}
+
+/// How long a healthy oven may take to say something after the power comes on.
+const WAKING: u32 = 3000;
+
 pub struct Hub {
     pub link: Link<ToOven, FromOven, 8>,
     rand: fn() -> u32,
@@ -141,6 +159,7 @@ pub struct Hub {
     /// Such as `Europe/London`. Times are given in UTC until it is set.
     pub zone: Option<String>,
     was_alive: bool,
+    pub(crate) mend: Mend,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
     /// Heat and fan added up since the last sample, and how many times.
@@ -189,6 +208,7 @@ impl Hub {
             export: Export::default(),
             zone: None,
             was_alive: false,
+            mend: Mend::default(),
             heated: 0,
             power: [0; 3],
             screen: Screen::default(),
@@ -238,6 +258,7 @@ impl Hub {
             _ if key == "updates" => self.updates.automatic = value != b"off",
             _ if key == "trial" => self.updates.trial = serde_json::from_slice(value).ok(),
             _ if key == "export" || key == "exported" => self.load_export(key, value),
+            _ if key == "mend" => self.mend = Mend { open: true, next: WAKING, ..Default::default() },
             _ if key == "zone" => self.zone = String::from_utf8(value.to_vec()).ok().filter(|z| zone::known(z)),
             _ if key == "wifi" => self.wifi = serde_json::from_slice(value).unwrap_or_default(),
             _ => {}
@@ -267,6 +288,8 @@ impl Hub {
 
     /// Records to write to flash.
     pub fn changes(&mut self) -> Vec<Change> {
+        // The caller has written these by the next `poll`.
+        self.mend.saved |= core::mem::take(&mut self.mend.asked);
         core::mem::take(&mut self.changes)
     }
 
@@ -422,6 +445,10 @@ impl Hub {
             self.heated = now
         }
         self.now = now;
+        if core::mem::take(&mut self.mend.saved) {
+            self.mend.told = Some(now);
+            let _ = self.link.send(ToOven::Replace);
+        }
         self.poll_updates(staging);
         // Messages get lost when either side restarts at the wrong moment.
         if now.wrapping_sub(self.net_told) > NET_AGAIN && self.oven_version.is_some() && self.link.room() > 6 {
@@ -469,11 +496,33 @@ impl Hub {
         if self.was_alive && !alive {
             self.oven_version = None;
             self.status = Status::default();
+            self.mend.next = now;
             (self.screen.pages, self.screen.since) = (0, now);
         }
         self.was_alive = alive;
         if self.current.is_some() && now.wrapping_sub(self.heated) > SILENT {
             self.end_run("lost")
+        }
+    }
+
+    /// Whether the oven has stopped partway through replacing its bootloader.
+    /// Then run [`crate::repair`] and say how it went with [`Hub::repaired`].
+    pub fn needs_repair(&self) -> bool {
+        self.mend.open && !self.link.alive() && self.now.wrapping_sub(self.mend.next) as i32 >= 0
+    }
+
+    pub fn repaired(&mut self, now: u32, how: Result<(), &'static str>) {
+        self.mend.problem = how.err();
+        self.mend.next = now.wrapping_add(if how.is_ok() { 3 * WAKING } else { WAKING });
+    }
+
+    /// The oven's bootloader works.
+    fn mended(&mut self) {
+        // It may not have begun yet, but by then it has given up waiting.
+        let over = self.mend.told.is_none_or(|t| self.now.wrapping_sub(t) > 5000);
+        if self.mend.open && over && !self.mend.asked && !self.mend.saved {
+            self.mend = Mend::default();
+            self.changes.push(Change { key: "mend".into(), value: None });
         }
     }
 
@@ -509,7 +558,13 @@ impl Hub {
                 self.tell_password();
                 self.tell_news();
             }
+            FromOven::Replace if self.oven_update.is_none() && !self.busy_updating() && !self.heating() => {
+                self.mend = Mend { open: true, asked: true, ..Default::default() };
+                self.changes.push(Change { key: "mend".into(), value: Some(Vec::from([1])) });
+            }
+            FromOven::Replace => {}
             FromOven::Bootloader => {
+                self.mended();
                 self.oven_version = None;
                 if let Some(h) = staging.header() {
                     self.update_begun = self.now;
@@ -521,6 +576,7 @@ impl Hub {
                 if self.oven_version.is_none() && self.oven_update.is_none() {
                     self.hello();
                 }
+                self.mended();
                 self.status = s;
                 if self.heating() || self.current.is_none() {
                     self.heated = self.now;

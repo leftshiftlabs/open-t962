@@ -1,4 +1,7 @@
 fn main() {
+    let boot = concat!(env!("CARGO_MANIFEST_DIR"), "/../oven/target/boot.bin");
+    println!("cargo:rerun-if-changed={boot}");
+    assert!(std::path::Path::new(boot).exists(), "run python3 tools/oven.py build first");
     pack_web();
     linker_be_nice();
     check_xtensa_linker_available();

@@ -242,7 +242,7 @@ const report = r => !r ? '<p class="soft">Pick a paste to check this curve again
   ${r.checks.map(c => `<div class="check"><span>${c.name}</span><div class="track"><i class="${fine(c) ? "" : "bad"}" style="left:${Math.max(-6, Math.min(106, (c.index + 100) / 2))}%"></i></div><output class="${fine(c) ? "" : "bad"}">${fine(c) ? "" : c.index > 0 ? "High, " : "Low, "}${checked(c, c.value)} ${F ? c.unit.replace("C", "F") : c.unit}</output><small><span>${checked(c, c.min)}</span><span>${checked(c, c.max)}</span></small></div>`).join("")}`;
 const score = r => r ? `<span class="mark ${r.within ? "good" : "bad"}" title="Process window index">${r.within ? "Within limits" : "Outside limits"}, ${r.index}</span>` : '<span class="soft">No paste</span>';
 
-const STATES = { offline: "The oven isn't answering", idle: "Ready", reflow: "Reflow", bake: "Baking", cooling: "Hot, cooling down", fault: "Fault", updating: "Updating" };
+const STATES = { offline: "The oven isn't answering", repairing: "Repairing the oven", idle: "Ready", reflow: "Reflow", bake: "Baking", cooling: "Hot, cooling down", fault: "Fault", updating: "Updating" };
 function phase() {
   if (status.activity !== "reflow" || !run?.planned.length) return STATES[status.activity] || "";
   const m = run.paste?.meltsAt || 0, peak = run.planned.indexOf(Math.max(...run.planned)) * 10;
@@ -282,7 +282,7 @@ const pages = {
       $("temp").innerHTML = s.online ? `${F ? Math.round(s.temp * 1.8 + 32) : Math.round(s.temp)}<sup>${unit()}</sup>` : "–";
       $("deck").classList.toggle("stale", on && !!s.lost);
       if (s.lost) $("what").innerHTML = on ? `<strong>Reconnecting</strong><span class="soft">The ${s.lost === "board" ? "Wi-Fi board stopped" : "oven stopped"} answering. Last reading ${Math.round((Date.now() - heard) / 1000)} seconds ago.</span>` : `<strong>The Wi-Fi board isn't answering</strong><span class="soft">Trying again. Check that the oven is on.</span>`;
-      else $("what").innerHTML = `<strong>${s.starting ? "Starting" : phase()}</strong><span class="soft">${on ? s.aim ? `Aiming for ${deg(s.aim)} ${unit()}, ${Math.abs(off) < .5 ? "on the plan" : `${rate(Math.abs(off))} ${unit()} ${off < 0 ? "below" : "above"}`}` : "Heater off" : !s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : s.activity === "idle" ? "Put the board in and shut the drawer first." : ""}</span>`;
+      else $("what").innerHTML = `<strong>${s.starting ? "Starting" : phase()}</strong><span class="soft">${on ? s.aim ? `Aiming for ${deg(s.aim)} ${unit()}, ${Math.abs(off) < .5 ? "on the plan" : `${rate(Math.abs(off))} ${unit()} ${off < 0 ? "below" : "above"}`}` : "Heater off" : s.activity === "repairing" ? esc(s.problem || "The power failed while it got its new loading screen. Leave it plugged in.") : !s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : s.activity === "idle" ? "Put the board in and shut the drawer first." : ""}</span>`;
       $("left").innerHTML = on ? `<strong>${clock(Math.max(0, s.total - s.elapsed))}</strong><span class="soft">left</span>` : p ? `<strong>${clock((p.temps.length - 1) * 10)}</strong><span class="soft">in total</span>` : "";
       $("fault").innerHTML = s.fault ? `<p class="fault"><b>Heater off.</b> ${esc(s.fault)} Then press S on the oven.</p>` : "";
       $("cut").hidden = !on || !restarts;

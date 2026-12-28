@@ -801,9 +801,15 @@ impl Hub {
             Some(Refusal::BadImage) => Some("The oven didn't accept that firmware."),
             Some(Refusal::Fault) => Some("The oven has a fault. Press S on the oven first."),
         };
+        let mending = self.mend.problem.map(|p| format!("The oven's start-up program isn't repaired yet: {p}. Trying again."));
+        let problem = mending.as_deref().or(problem);
         json!({
             "online": on,
-            "activity": if on { word(s.activity) } else { json!("offline") },
+            "activity": if on {
+                word(s.activity)
+            } else {
+                json!(if self.mend.open { "repairing" } else { "offline" })
+            },
             "fault": s.fault.map(|f| match f {
                 Fault::LeftSensor => "The left sensor isn't warming up. Is it plugged in?",
                 Fault::RightSensor => "The right sensor isn't warming up. Is it plugged in?",

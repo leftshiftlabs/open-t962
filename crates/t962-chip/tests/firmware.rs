@@ -531,6 +531,215 @@ fn an_app_that_keeps_crashing_can_be_replaced() {
     assert_eq!(r.chip.bus.watchdog_resets, 3);
 }
 
+/// The board's wires to the chip, one of them cut off now and then.
+struct Wires<'a> {
+    chip: &'a mut Chip,
+    baud: u32,
+    got: VecDeque<u8>,
+    /// The power fails after this many milliseconds.
+    cut: Option<u32>,
+}
+
+impl<'a> Wires<'a> {
+    fn new(chip: &'a mut Chip) -> Self {
+        Wires { chip, baud: t962_link::BAUD, got: VecDeque::new(), cut: None }
+    }
+
+    fn ms(&mut self) {
+        if self.cut == Some(0) {
+            self.chip.bus.off = true
+        }
+        self.cut = self.cut.map(|n| n.saturating_sub(1));
+        self.chip.ms();
+        let said = std::mem::take(&mut self.chip.bus.tx);
+        if self.chip.bus.baud.abs_diff(self.baud) < self.baud / 50 {
+            self.got.extend(said)
+        } else {
+            self.got.extend(said.iter().map(|b| b ^ 0x5A))
+        }
+    }
+}
+
+impl t962_portal::Wires for Wires<'_> {
+    async fn restart(&mut self, boot_rom: bool, baud: u32) {
+        self.baud = baud;
+        self.chip.bus.isp = boot_rom;
+        self.wait(10).await;
+        self.chip.reset();
+        self.wait(200).await;
+        self.chip.bus.isp = false;
+        self.got.clear();
+    }
+    async fn speed(&mut self, baud: u32) {
+        self.baud = baud
+    }
+    async fn send(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(self.baud as usize / 10_000) {
+            if self.chip.bus.isp_mode.is_some() && self.chip.bus.baud == 0 {
+                self.chip.bus.baud = self.baud
+            }
+            self.chip.incoming(part.iter().copied());
+            self.ms()
+        }
+    }
+    async fn byte(&mut self, ms: u32) -> Option<u8> {
+        for _ in 0..ms {
+            if !self.got.is_empty() {
+                break;
+            }
+            self.ms()
+        }
+        self.got.pop_front()
+    }
+    async fn wait(&mut self, ms: u32) {
+        (0..ms).for_each(|_| self.ms())
+    }
+}
+
+/// Nothing here ever waits for anything else.
+fn now<T>(f: impl Future<Output = T>) -> T {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(f).poll(&mut cx) {
+        std::task::Poll::Ready(t) => t,
+        _ => panic!("waited"),
+    }
+}
+
+/// An oven with the first bootloader, which had no number.
+fn first_boot() -> Vec<u8> {
+    let mut flash = built("oven-flash.img");
+    flash[0x1FFC..0x2000].fill(0xFF);
+    flash
+}
+
+impl Rig {
+    /// Does what the board's main loop does.
+    fn mend(&mut self) {
+        if self.hub.needs_repair() {
+            let how = now(t962_portal::repair(&mut Wires::new(&mut self.chip), &built("loader.bin"), &built("boot.bin")));
+            self.hub.repaired(self.chip.bus.now, how)
+        }
+    }
+
+    /// The board loses power too, and starts with what it had written.
+    fn restart_board(&mut self, kept: &[(String, Vec<u8>)]) {
+        self.hub = Hub::new(|| 0x1234_5678);
+        kept.iter().for_each(|(k, v)| self.hub.load(k, v));
+        self.hub.start();
+        self.wire.clear();
+        self.chip.bus.now = 0;
+    }
+
+    fn ask_for_new_boot(&mut self, cut_after: Option<u32>) {
+        use t962_link::{Net, NetState};
+        self.ready();
+        self.hub.net_changed(Net { state: NetState::Online, ..Default::default() });
+        self.ms(4000);
+        self.press(Key::F3);
+        for _ in 0..8 {
+            self.press(Key::F2)
+        }
+        self.press(Key::F4);
+        self.ms(400);
+        self.picture("new loading screen offered");
+        self.press(Key::F4);
+        self.ms(400);
+        self.picture("new loading screen");
+        self.chip.bus.cut_after = cut_after;
+        self.press(Key::F4);
+    }
+}
+
+#[test]
+fn replaces_its_own_bootloader() {
+    let mut r = Rig::with(&first_boot());
+    r.ask_for_new_boot(None);
+    let saved = r.chip.bus.flash[0x2000..].to_vec();
+    r.until(3000, |r| r.chip.bus.flash[..0x2000] == built("boot.bin"));
+    r.ms(9000);
+    assert!(r.chip.bus.flash[0x2000..] == saved);
+    assert!(r.hub.oven_alive() && !r.hub.needs_repair());
+    assert_eq!((r.chip.bus.heater_ms, r.chip.bus.watchdog_resets), (1, 0), "the heater's pin never floats");
+    assert_eq!(r.ask("GET", "/api/v1/status", "").1["activity"], "idle");
+
+    // Then there is nothing to offer.
+    let erases = r.chip.bus.erases;
+    r.ask_for_new_boot(None);
+    r.ms(4000);
+    assert_eq!(r.chip.bus.erases, erases);
+    assert!(r.stack_left() > 1000, "{}", r.stack_left());
+}
+
+#[test]
+fn the_board_repairs_a_bootloader_that_was_cut_off() {
+    // After erasing, halfway, and with only page 0 missing.
+    for pages in [0, 1, 15, 31] {
+        let mut r = Rig::with(&first_boot());
+        r.ask_for_new_boot(Some(pages));
+        let saved = r.chip.bus.flash[0x2000..].to_vec();
+        r.until(3000, |r| r.chip.bus.off);
+        r.ms(500);
+        r.chip.power_cycle();
+        r.restart_board(&[("mend".into(), vec![1])]);
+        assert!(r.chip.bus.isp_mode.is_some(), "it can't start by itself");
+        r.ms(100);
+        assert_eq!(r.ask("GET", "/api/v1/status", "").1["activity"], "repairing");
+        let took = r.until(5000, |r| r.hub.needs_repair());
+        r.mend();
+        println!("heater pin floated for {} ms, {took} of them before the repair", r.chip.bus.floating_ms);
+        assert!(r.chip.bus.floating_ms < 8000);
+        r.until(8000, |r| r.hub.oven_alive());
+        assert!(r.chip.bus.flash[..0x2000] == built("boot.bin") && r.chip.bus.flash[0x2000..] == saved);
+        r.ms(1000);
+        assert_eq!(r.ask("GET", "/api/v1/status", "").1["activity"], "idle");
+        assert!(!r.hub.needs_repair());
+    }
+}
+
+#[test]
+fn a_repair_can_be_cut_off_too() {
+    let mut whole = 0;
+    let mut stopped = 0;
+    for cut in (0..).map(|i| 50 + i * 370) {
+        let mut flash = first_boot();
+        flash[..0x2000].fill(0xFF);
+        let mut chip = Chip::new(&flash);
+        let mut wires = Wires { cut: Some(cut), ..Wires::new(&mut chip) };
+        let boot = built("boot.bin");
+        let how = now(t962_portal::repair(&mut wires, &built("loader.bin"), &boot));
+        if how.is_ok() {
+            whole = cut;
+            break;
+        }
+        stopped += 1;
+        chip.power_cycle();
+        assert_eq!(now(t962_portal::repair(&mut Wires::new(&mut chip), &built("loader.bin"), &boot)), Ok(()));
+        assert!(chip.bus.flash[..0x2000] == boot && chip.bus.flash[0x2000..] == flash[0x2000..]);
+        assert_eq!(chip.bus.faults, [""; 0]);
+    }
+    println!("a repair takes {whole} ms, cut off at {stopped} points");
+    assert!(stopped > 5 && whole < 9000);
+}
+
+#[test]
+fn a_repair_leaves_a_healthy_oven_working() {
+    // The power failed before the oven began, so there was nothing to repair.
+    let mut r = Rig::with(&first_boot());
+    r.restart_board(&[("mend".into(), vec![1])]);
+    for _ in 0..800 {
+        r.ms(10);
+        assert!(!r.hub.needs_repair());
+    }
+    assert_eq!(r.ask("GET", "/api/v1/status", "").1["activity"], "idle");
+    assert_eq!(r.chip.bus.heater_ms, 1);
+
+    // The ISP pin gets the board in even if the chip would have started.
+    let how = now(t962_portal::repair(&mut Wires::new(&mut r.chip), &built("loader.bin"), &built("boot.bin")));
+    assert_eq!(how, Ok(()));
+    assert!(r.chip.bus.flash[..0x2000] == built("boot.bin"));
+    r.until(8000, |r| r.hub.oven_alive() && r.hub.status.activity == Activity::Idle);
+}
+
 #[test]
 fn the_loader_reads_and_writes_the_whole_chip() {
     let old: Vec<u8> = (0..t962_chip::FLASH as u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();

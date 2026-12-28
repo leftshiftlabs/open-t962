@@ -121,6 +121,9 @@ pub enum FromOven {
     /// Part of the screen: 128 columns of 8 pixels, cut into 8 tiles. `data` has
     /// the ones whose bit is set in `tiles`.
     Screen { page: u8, tiles: u8, data: Vec<u8, { crate::mirror::PAGE }> },
+    /// The oven wants to replace its bootloader. If the power fails halfway, only
+    /// the board can bring it back, so the board has to agree first.
+    Replace,
 }
 
 /// What the Wi-Fi board knows about new releases.
@@ -205,6 +208,8 @@ pub enum ToOven {
     /// How far an update of several steps is. It stays on the panel from the
     /// first step to the last, through the board's restart.
     Step { step: u8, steps: u8, doing: Doing },
+    /// Answers [`FromOven::Replace`]: go ahead, a repair is prepared.
+    Replace,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

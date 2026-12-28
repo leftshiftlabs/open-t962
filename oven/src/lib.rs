@@ -187,6 +187,8 @@ registers! {
 pub const ASKED: u32 = 0x5741_4954;
 pub const NO_CRASHES: u32 = 0x4352_4100;
 
+/// The bootloader has the first two sectors. Its last word is its number.
+pub const BOOT: usize = 0x2000;
 pub const APP_PAGE: u32 = 0x4000;
 pub const APP: u32 = 0x4100;
 
