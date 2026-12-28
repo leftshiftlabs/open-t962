@@ -532,6 +532,11 @@ impl App {
             (Pick, S) => self.go(Home),
             (About | Firmware, S) => self.go(Setup),
             (Firmware, F1) if self.can_check() => self.say(FromOven::CheckUpdate),
+            // Checking needs the internet, so show the way there.
+            (Firmware, F1) if self.board && self.net.state != NetState::Online => {
+                self.wifi_from_home = false;
+                self.go(Wifi)
+            }
             (Firmware, F4) if matches!(self.news, News::New(_)) => self.say(FromOven::InstallUpdate),
             (Run | Baking, S) => self.stop(),
             (Done | Fault, S) => {
@@ -735,6 +740,7 @@ impl App {
                 }
             }
             ToOven::Watch(_) => {}
+            ToOven::Version(v) => self.board_version = v,
             // A fault has to be looked at where the oven is.
             ToOven::Key(k) => {
                 let keys = [Key::F1, Key::F2, Key::F3, Key::F4, Key::S];
@@ -1401,6 +1407,14 @@ mod tests {
             seen[i] = true;
         }
         a.key(Key::F2);
+        a.key(Key::F4);
+        assert_eq!(a.screen, Screen::Firmware);
+        // Without Wi-Fi, the way to it is where Check would be.
+        a.board = true;
+        a.key(Key::F1);
+        assert_eq!(a.screen, Screen::Wifi);
+        a.key(Key::S);
+        assert_eq!(a.screen, Screen::Setup);
         a.key(Key::F4);
         assert_eq!(a.screen, Screen::Firmware);
         a.key(Key::S);

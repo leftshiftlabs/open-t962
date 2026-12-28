@@ -2,7 +2,7 @@ use crate::app::{App, SAFE, SETTINGS, SETUP_ROWS, Screen, setting};
 use crate::gfx::{Align::*, *};
 use crate::profile::Curve;
 use core::fmt::{self, Display, Formatter};
-use t962_link::{Fault, News, UNIT, Version};
+use t962_link::{Fault, NetState, News, UNIT, Version};
 
 pub(crate) type Ridge = [i16; 128];
 
@@ -527,7 +527,7 @@ impl App {
                 },
                 match self.row {
                     1 => "F",
-                    _ if opens => "Open",
+                    _ if opens => "Select",
                     _ => "+",
                 },
             ],
@@ -580,7 +580,21 @@ impl App {
         if self.news == News::NotInstalled {
             fb.label(&SMALL, "The web page says why.", 2, 45, Left);
         }
-        let check = if self.can_check() { "Check" } else { "" };
+        let offline = self.board && self.net.state != NetState::Online;
+        if offline {
+            let why = match self.net.state {
+                NetState::Off => "Wi-Fi is off",
+                NetState::Joining => "Joining Wi-Fi",
+                _ => "Not on Wi-Fi",
+            };
+            fb.rect(0, 38, 84, 11, false);
+            fb.label(&SMALL, why, 2, 46, Left);
+        }
+        let check = match () {
+            _ if self.can_check() => "Check",
+            _ if offline => "Wi-Fi",
+            _ => "",
+        };
         keys(fb, [check, "", "", if new { "Install" } else { "" }], "Back");
     }
 

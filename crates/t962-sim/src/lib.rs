@@ -44,7 +44,7 @@ pub fn visit(name: &str) -> World {
     }
     settle(&mut w, 300);
     go(&mut w, &[S], 0);
-    if !name.starts_with("Wi-Fi") && name != "Settings" {
+    if !name.starts_with("Wi-Fi") && name != "Settings" && name != "Firmware offline" {
         go(&mut w, &[F4, F1], 0);
         w.hub.join("Workshop", "correct horse");
         settle(&mut w, 2500);
@@ -137,13 +137,13 @@ pub fn visit(name: &str) -> World {
             w.show_update(43);
             w.app.update.1 = true
         }
-        "Firmware" | "New firmware" | "Firmware not installed" => {
-            if name != "Firmware" {
+        "Firmware" | "Firmware offline" | "New firmware" | "Firmware not installed" => {
+            if !matches!(name, "Firmware" | "Firmware offline") {
                 w.released = Some([0, 9, 0])
             }
             go(&mut w, &[F3], 0);
             go(&mut w, &[F2; 8], 0);
-            go(&mut w, &[F4, F1], 0);
+            go(&mut w, if name == "Firmware offline" { &[F4] } else { &[F4, F1] }, 0);
             settle(&mut w, 2000);
             if name == "Firmware not installed" {
                 w.released = None;
@@ -158,7 +158,7 @@ pub fn visit(name: &str) -> World {
     w
 }
 
-pub const VIEWS: [&str; 41] = [
+pub const VIEWS: [&str; 42] = [
     "Boot",
     "Home",
     "Curves",
@@ -198,6 +198,7 @@ pub const VIEWS: [&str; 41] = [
     "Updating",
     "Updating oven",
     "Firmware",
+    "Firmware offline",
     "New firmware",
     "Firmware not installed",
 ];
