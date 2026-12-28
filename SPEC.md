@@ -77,6 +77,9 @@ In reset and in the chip's ISP mode, P0.8 and P0.9 float. Both are active low, s
 | Check for a new version, install it | What it found |
 | Saved curves and settings | Saved curves and settings |
 | Bootloader is waiting | Firmware |
+| The screen, while someone looks at it | A request for the screen, keys pressed on the web page |
+
+**The screen** goes to the board only while a browser asks for it. The oven sends the 16 by 8 pixel tiles that changed, up to 256 bytes every 40 ms, so a whole new screen takes about a sixth of a second. It remembers a checksum for each tile instead of a copy of the picture, which wouldn't fit in its memory. Tiles are sent once. If one is lost, it comes again within 4 seconds, or half a second when the board noticed. Keys pressed on the web page work like the real ones, except after a fault, which has to be cleared at the oven.
 
 The oven checks every curve itself: 2 to 60 points, 20 to 300 °C. It refuses a start while running, updating or in a fault.
 
@@ -127,7 +130,7 @@ The index uses the oven's own sensors. A board can run cooler than the air aroun
 
 ## 6. API
 
-Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 25 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The web page's `#assistants` page has steps for the common ones with the address and password filled in. It reads the password from `GET /password`, which answers only someone already signed in. The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
+Everything the web page does goes through `/api/v1`. AI assistants use the same routes as 26 tools at `/mcp`, over MCP (protocol 2026-07-28 and the older versions back to 2025-03-26). The web page's `#assistants` page has steps for the common ones with the address and password filled in. It reads the password from `GET /password`, which answers only someone already signed in. The full reference is [openapi.json](crates/t962-portal/openapi.json), shown with Scalar at `/docs` on the oven. Scalar is stored on the board, so the docs work without internet.
 
 | Rule | Reason |
 |---|---|
@@ -135,6 +138,14 @@ Everything the web page does goes through `/api/v1`. AI assistants use the same 
 | Scripts send the password as `X-Api-Key`. Browsers get an HttpOnly, SameSite=Strict cookie | |
 | Changes from another website's page are refused, and so are unknown host names | Otherwise any page you visit could start the oven, even with password mode off |
 | Traffic is plain HTTP | Browsers don't trust certificates for home addresses. Use it on a network you trust |
+
+### The web page while the oven runs
+
+The Oven page has two views, and remembers which one was used last. **Details** has the plan and the measurements on a large chart, with each sensor, the heater, the fan, and how the run compares with the paste so far. **Oven's screen** shows the panel itself, with its five keys.
+
+### Time
+
+The board asks pool.ntp.org for the time when it gets on Wi-Fi and every 6 hours after that. It has no clock of its own while it's off. Times are stored in UTC. The time zone is a name such as `America/New_York`, kept on the board and used only to show times: on the web page, and as `startedLocal` in the API. The board has the rules for every zone, summer time included, in 10 KB. `crates/t962-portal/zones.py` writes them. A run that starts before the time is known gets its start time when the answer comes.
 
 ### Sending readings out
 

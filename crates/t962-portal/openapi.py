@@ -27,7 +27,9 @@ def op(tag, name, out, *errors, send=None, code="200", text="", open=False, kind
     if idp: o["parameters"] = [{"name": "id", "in": "path", "required": True, "schema": idp}]
     return o
 
+LOCAL = about(maybe(S), "The same in the oven's time zone, such as `2026-07-04T09:30:00-04:00`. UTC until a zone is set.")
 R = lambda d: about(obj("min max", min=N, max=N), d)
+BYTES = {"type": "string", "format": "binary"}
 recipe = {"ramp": 1.2, "soakTemps": {"min": 150, "max": 185}, "soakSecs": 50, "climb": 1.3, "peak": 240, "holdSecs": 5, "cooling": 1.8}
 schemas = {
     "Error": obj("error", error=S),
@@ -49,18 +51,21 @@ schemas = {
         "How a curve compares with the paste's data sheet"),
     "Status": obj("online activity temp", online=B, activity={"type": "string", "enum": ["offline", "idle", "reflow", "bake", "cooling", "fault", "updating"]},
         fault=maybe(S), problem=about(maybe(S), "Why the oven turned the last request down"), starting=B, temp=about(N, "°C"), sensors=about(arr(N), "Left and right, °C"),
-        aim=about(maybe(I), "°C, or null with the heater off"), fahrenheit=about(maybe(B), "Whether the person using the oven reads °F. Values here are °C either way."), elapsed=about(I, "Seconds"), total=about(I, "Seconds"), heat=about(I, "Percent"), fan=about(I, "Percent"),
+        aim=about(maybe(I), "°C, or null with the heater off"), fahrenheit=about(maybe(B), "Whether the person using the oven reads °F. Values here are °C either way."), zone=about(maybe(S), "The oven's time zone. Null until one is set."), elapsed=about(I, "Seconds"), total=about(I, "Seconds"), heat=about(I, "Percent"), fan=about(I, "Percent"),
         board=about(obj(up=I, started=S, free=I), "The Wi-Fi board: seconds since it started, why it started, and its free memory in bytes"),
         run=maybe(obj(id=I, name=S, profile=maybe(I)))),
-    "RunSummary": obj(id=I, name=S, profile=maybe(I), started=about(I, "Unix time, 0 if unknown"), result=ref("Result"), seconds=I, report=maybe(ref("Report")), notes=S),
+    "RunSummary": obj(id=I, name=S, profile=maybe(I), paste=about(maybe(S), "The paste's name"), bake=about(maybe(I), "What a bake was set to, °C"), started=about(I, "Unix time, 0 if unknown"), startedLocal=LOCAL,
+        result=ref("Result"), seconds=I, peak=about(maybe(N), "Highest temperature, °C"), melted=about(maybe(I), "Seconds above the paste's melting point"), report=maybe(ref("Report")), notes=S,
+        curve=about(obj(step=I, planned=arr(I), measured=arr(I)), "The run in up to 24 points, °C every `step` seconds. `/runs/{id}` has all of it.")),
     "Result": {"type": "string", "enum": ["running", "finished", "stopped", "fault", "lost"]},
-    "Run": obj(id=I, name=S, profile=maybe(I), paste=maybe(ref("Paste")), started=I, planned=about(arr(I), "The target, °C every 10 seconds"),
+    "Run": obj(id=I, name=S, profile=maybe(I), paste=maybe(ref("Paste")), started=I, startedLocal=LOCAL, planned=about(arr(I), "The target, °C every 10 seconds"),
         step=about(I, "Seconds between samples"), samples=about(arr(I), "Measured, the average of both sensors, in tenths of a °C"),
         left=about(arr(I), "Left sensor at each sample, tenths of a °C. Empty for runs from before 0.2.3, like the next three."), right=about(arr(I), "Right sensor, tenths of a °C"),
         heat=about(arr(I), "Heater, percent, averaged since the sample before"), fan=about(arr(I), "Fan, percent, averaged since the sample before"),
         tracking=about(maybe(obj(average=N, worst=N, at=I)), "How far the oven was from the plan, in °C: on average, at worst (negative is too cold), and the second when that was. A bake counts from when it first gets close, and a profile until its plan is below melting again."), result=ref("Result"), report=maybe(ref("Report")), notes=S),
     "Settings": obj(fanMinimum=about(N, "Fan speed while heating, 0 to 254. Under 26 is off, and otherwise it runs at 40% or more. Best left at 0."), finishBeep=about(N, "Seconds"), leftGain=N, leftOffset=about(N, "°C"), rightGain=N, rightOffset=about(N, "°C"),
         fahrenheit=about(maybe(B), "Whether the panel and the web page show °F. The API always uses °C. Null if the oven's firmware is older than 0.2.")),
+    "Clock": obj(time=about(maybe(S), "Now, such as `2026-07-04T09:30:00-04:00`. Null until the board has the time from the internet."), zone=about(maybe(S), "Such as `America/New_York`. Null means UTC.")),
     "Wifi": obj(state={"type": "string", "enum": ["off", "unset", "joining", "online", "wrongPassword", "notFound", "phoneSetup"]}, ssid=S, address=maybe(S), bars=I,
         networks=arr(obj(ssid=S, bars=I, locked=B))),
     "Export": obj("url header sending sent problem", url=about(maybe(S), "The collector's address. Null when nothing is sent."), header=about(maybe(S), "The name of the header that signs in. Its value can't be read back."),
@@ -94,6 +99,12 @@ paths = {
         "patch": op("Runs", "Write a note on a run", obj(notes=S), 404, 409, 422, send=body(obj("notes", notes=S)), idp=S), "delete": op("Runs", "Delete a run", gone, 404, 409, idp=S)},
     "/runs/{id}.csv": {"get": op("Runs", "Download a run", S, 404, idp=S, kind="text/csv")},
     "/settings": {"get": op("Oven", "Read settings", ref("Settings"), 503), "patch": op("Oven", "Change settings", ref("Settings"), 400, 422, 503, send=body(ref("Settings")))},
+    "/clock": {"get": op("Oven", "Read the clock", ref("Clock")), "patch": op("Oven", "Set the time zone", ref("Clock"), 400, 422, send=body({**obj("zone", zone=S), "example": {"zone": "America/New_York"}}),
+        text="Takes a name from the time zone database, and knows its summer time. Empty for UTC.")},
+    "/screen": {"get": op("Oven", "Read the oven's screen", BYTES, 409, 503, kind="application/octet-stream",
+        text="The panel's picture as it is now, in 1024 bytes: 8 rows of 128, where each byte is a column of 8 pixels with the lowest bit on top. The oven only sends it while someone asks, so the first answer is a 202 without it. Ask again after a moment, and as often as 10 times a second.")},
+    "/key": {"post": op("Oven", "Press a key", obj(pressed=S), 409, 422, 503, send=body({**obj("key", key={"type": "string", "enum": ["F1", "F2", "F3", "F4", "S"]}), "example": {"key": "F3"}}), code="202",
+        text="Does what the key on the oven does, which can include starting it. Refused after a fault, because that has to be looked at where the oven is.")},
     "/wifi": {"get": op("Wi-Fi", "Read Wi-Fi", ref("Wifi"))},
     "/wifi/scan": {"post": op("Wi-Fi", "Scan for networks", obj(scanning=B), code="202", text="Read `/wifi` a few seconds later for the list.")},
     "/wifi/join": {"post": op("Wi-Fi", "Join a network", obj(joining=S), 422, send=body(obj("ssid", ssid=S, password=S)), code="202")},
@@ -116,6 +127,7 @@ paths = {
     "/updates/install": {"post": op("Updates", "Install the latest release", obj(installing=S), 409, code="202",
         text="Downloads the release, checks its signature, and updates the Wi-Fi board and then the oven. The board restarts on the way, and goes back to its old firmware if the new one doesn't work. Follow it in `/updates`.")},
 }
+paths["/screen"]["get"]["responses"]["202"] = fits(obj(waiting=B), "It isn't here yet")
 version = (pathlib.Path(__file__).with_name("Cargo.toml")).read_text().split('version = "')[1].split('"')[0]
 doc = {
     "openapi": "3.1.0",
@@ -161,12 +173,13 @@ tools = [
     tool("list_pastes", "List pastes", "Solder pastes with the limits from their data sheets."),
     tool("save_paste", "Save a paste", "Take the limits from the paste's own data sheet. " + change, "risky", "name meltsAt limits", id=ID, **given("Paste")),
     tool("delete_paste", "Delete a paste", "Can't be undone. Refused while a profile uses it.", "risky", "id", id=ID),
-    tool("list_runs", "List runs", "The last 30 runs, newest first, each with its result and how the measured curve compares with the paste's limits."),
+    tool("list_runs", "List runs", "The last 30 runs, newest first, each with what it was, when, its peak, its result and how the measured curve compares with the paste's limits."),
     tool("get_run", "Read a run", "One run in full: the target every 10 seconds, and at every `step` seconds the measured temperature, each sensor, the heater and the fan. Also each check against the paste, and how closely the oven followed the plan. Use it to refine a profile.", need="id", id=about(S, "Run id from `list_runs`, or `current` for the one in progress")),
     tool("note_run", "Write a note on a run", "Replaces the run's note, for example with how the joints looked.", "sets", "id notes", id=ID, notes=about(S, "Up to 400 letters", maxLength=400)),
     tool("delete_run", "Delete a run", "Can't be undone.", "risky", "id", id=ID),
     tool("get_settings", "Read settings", "Sensor calibration, fan speed while heating, the finish beep, and whether the oven shows °F."),
     tool("change_settings", "Change settings", "Changes only what is given. The gains and offsets change what every temperature means, so ask before touching them.", "risky", **given("Settings")),
+    tool("set_time_zone", "Set the time zone", "Times such as `startedLocal` in `list_runs` are then given in it.", "sets", "zone", zone=about(S, "Such as `America/New_York`, or empty for UTC")),
     tool("get_wifi", "Read Wi-Fi", "The network, signal and address, and the networks found by the last `find_networks`."),
     tool("find_networks", "Scan for networks", "Starts a search. Read `get_wifi` about 5 seconds later.", "sets"),
     tool("join_network", "Join a network", "Moves the oven to another Wi-Fi network. This connection ends, and the oven gets a new address.", "risky", "ssid", ssid=S, password=about(S, "Empty for an open network")),

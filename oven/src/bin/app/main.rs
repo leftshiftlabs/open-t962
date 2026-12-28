@@ -9,13 +9,14 @@ mod tick;
 
 use saved::Saved;
 use t962_heat::{Heat, STEP_MS};
-use t962_link::{FromOven, Link, ToOven, image::Header};
+use t962_link::{FromOven, Link, Mirror, ToOven, image::Header};
 use t962_oven::*;
 use t962_ui::{App, Fb, Key, Screen};
 
 static mut PANEL: App = App::new();
 static mut FRAME: Fb = Fb::new();
 static mut LINK: Link<FromOven, ToOven, 4> = Link::new(0);
+static mut MIRROR: Mirror = Mirror::new();
 
 const FRAME_MS: u32 = 40;
 /// What the factory firmware adds for the cold end of the thermocouples.
@@ -37,6 +38,7 @@ extern "C" fn main() -> ! {
     put(MEMMAP, 2);
 
     let (app, frame, link) = unsafe { (&mut *(&raw mut PANEL), &mut *(&raw mut FRAME), &mut *(&raw mut LINK)) };
+    let mirror = unsafe { &mut *(&raw mut MIRROR) };
     if let Ok(h) = Header::parse(flash::read(APP_PAGE, 32)) {
         app.version = h.version
     }
@@ -65,6 +67,9 @@ extern "C" fn main() -> ! {
 
         while let Some(b) = tick::read() {
             if let Some(m) = link.receive(b) {
+                if let ToOven::Watch(all) = m {
+                    mirror.watch(all, t)
+                }
                 let begin = matches!(m, ToOven::UpdateBegin(_));
                 app.incoming(m);
                 if begin && app.screen == Screen::Update && app.update.1 {
@@ -130,6 +135,9 @@ extern "C" fn main() -> ! {
             app.draw(frame);
             for (i, page) in frame.px.iter().enumerate() {
                 lcd::row(i, 0, page.iter().copied())
+            }
+            for m in core::iter::from_fn(|| mirror.next(&frame.px, t)).take(2) {
+                link.tell(&m, &mut out)
             }
         }
 

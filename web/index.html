@@ -39,6 +39,17 @@ main { max-width: 1080px; margin: 0 auto; padding: 10px 20px 72px }
 .state { font-size: 18px; font-weight: 700; margin-top: 8px }
 .right { text-align: right; padding-top: 8px }
 .right strong { display: block; font-size: 28px; line-height: 1.2 }
+.views { display: flex; justify-content: flex-end; padding: 6px 0 12px }
+.views button { min-height: 40px; border-radius: 0; font-weight: 400 } .views button:first-child { border-radius: 4px 0 0 4px; border-right: 0 } .views button:last-child { border-radius: 0 4px 4px 0 }
+.views [aria-pressed=true] { background: var(--act); color: var(--onact); font-weight: 700 }
+.stage.low { height: 168px; min-height: 0; border-radius: 6px 6px 0 0 } .stage.low canvas, .stage.low svg { display: none }
+.live { border-top: 0; border-radius: 0 0 6px 6px; padding-top: 18px } .live .plot { height: min(48vh, 420px); min-height: 260px }
+.now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 24px; margin: 16px 0 8px; padding-top: 14px; border-top: 1px solid var(--line) }
+.now dt { font-size: 14px; color: var(--soft) } .now dd { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.3 } .now small { display: block; font-size: 13px; font-weight: 400; color: var(--soft) }
+.deck { display: flex; flex-direction: column } .deck.on .go { order: -1; padding: 0 0 14px }
+.panel { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 72px; gap: 14px; max-width: 860px; margin: 0 auto }
+.panel > div { grid-column: 1 / 5; position: relative; background: var(--lcd); border-radius: 6px; padding: 2.4%; aspect-ratio: 2 } .panel canvas { display: block; width: 100%; height: 100% }
+.panel p { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--lit) } .panel button { padding: 0 } .panel [data-key=S] { grid-area: 1 / 5; align-self: end; height: 72px }
 .go { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 18px 0 34px }
 .go p { flex: 1 1 260px }
 button, .btn { font: inherit; font-weight: 700; color: var(--act); background: none; border: 2px solid var(--act); border-radius: 4px; min-height: 44px; padding: 0 18px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center }
@@ -59,7 +70,7 @@ label > input, label > select, label > textarea { margin-top: 4px; font-size: 16
 .list { border-top: 1px solid var(--line) }
 .row { display: grid; align-items: center; gap: 6px 18px; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none }
 .prow { grid-template-columns: 116px minmax(0, 1fr) auto auto }
-.rrow { grid-template-columns: minmax(0, 1fr) auto auto auto } .rrow a { color: inherit; text-decoration: none } .rrow a:hover strong { text-decoration: underline }
+.rrow { grid-template-columns: minmax(0, 1fr) auto auto auto } .runs .rrow { grid-template-columns: 116px minmax(0, 1fr) minmax(0, 190px) 172px 82px } .runs .rrow > a:first-child { color: var(--act) } .runs .mark { display: block; font-size: 14px } .rrow a { color: inherit; text-decoration: none } .rrow a:hover strong { text-decoration: underline }
 .power { display: block; width: 100%; height: 84px; margin-top: 6px } .power text { fill: var(--soft); font-size: 13px }
 .key .heat i { border: 0; height: 12px; background: var(--act); opacity: .35; vertical-align: -1px } .key .fan i { border-top: 2px solid var(--soft) }
 .row strong { display: block }
@@ -83,7 +94,7 @@ a.row:hover strong { text-decoration: underline }
 .key { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; padding-top: 6px }
 .key i { display: inline-block; width: 22px; height: 0; border-top: 3px solid var(--act); vertical-align: 4px; margin-right: 7px }
 .key .planned i { border-top: 2px dashed var(--soft) }
-.key .window i { border: 0; height: 12px; background: var(--track); vertical-align: -1px }
+.key .side i { border-top-width: 1px; opacity: .6 } .key .window i { border: 0; height: 12px; background: var(--track); vertical-align: -1px }
 .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--page); font-size: 13px; padding: 5px 9px; border-radius: 4px; white-space: nowrap; z-index: 2 }
 .check { display: grid; grid-template-columns: 108px 1fr 92px; gap: 0 12px; align-items: center; padding: 9px 0; font-size: 14px }
 .track { position: relative; height: 10px; background: var(--track); margin: 0 14px }
@@ -126,6 +137,8 @@ summary { cursor: pointer; padding: 10px 0; color: var(--act); font-weight: 700 
   .over { left: 16px; right: 16px } .plot { height: 260px } .fields { grid-template-columns: 1fr }
   .go .big { flex: 1 }
   .rrow { grid-template-columns: minmax(0, 1fr) auto } .rrow > button { grid-area: 1 / 2 } .rrow > .mark { grid-column: 1 / -1 }
+  .runs .rrow { grid-template-columns: 84px minmax(0, 1fr) auto } .runs .rrow > button { grid-area: 1 / 3 } .runs .rrow > span { grid-column: 2 / -1 }
+  .now { grid-template-columns: 1fr 1fr } .now dd { font-size: 19px } .views button { flex: 1 } .panel { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px } .panel > div { grid-column: 1 / -1 } .panel [data-key=S] { grid-area: auto; height: auto } .stage.low { height: 142px }
   .set { grid-template-columns: minmax(0, 1fr) } .set nav { display: grid; grid-template-columns: 1fr 1fr }
   .copy { flex-direction: column; padding: 6px 14px 14px } .copy pre { flex: none; width: 100% }
 }
@@ -152,7 +165,9 @@ async function api(method, path, body) {
     headers: body === undefined ? {} : { "Content-Type": file ? "application/octet-stream" : "application/json" },
   }).catch(() => { throw new Error("The oven's Wi-Fi board isn't answering.") });
   if (r.status === 401 && path !== "/login") { gate(); throw new Error("") }
-  if ((r.headers.get("Content-Type") || "").includes("csv")) return r.blob();
+  const kind = r.headers.get("Content-Type") || "";
+  if (kind.includes("csv")) return r.blob();
+  if (kind.includes("octet-stream")) return new Uint8Array(await r.arrayBuffer());
   const v = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(v.error || "That didn't work.");
   return v;
@@ -167,6 +182,7 @@ const deg = c => { if (!F) return Math.round(c); const f = Math.round(c * 1.8 + 
 const rate = v => F ? Math.round(v * 18) / 10 : v, tenth = v => Math.round(v * 10) / 10;
 const words = t => t.replace(/(\d+(?:\.\d+)?)(?: (to|and) (\d+(?:\.\d+)?))? °C( per second)?/g, (all, a, w, b, per) => F ? `${(per ? rate : deg)(+a)}${b ? ` ${w} ${(per ? rate : deg)(+b)}` : ""} °F${per || ""}` : all);
 const typed = (i, back) => i.value === i.defaultValue ? +i.dataset.c : back(+i.value);
+const when = unix => { const o = { dateStyle: "medium", timeStyle: "short" }, d = new Date(unix * 1000); try { return d.toLocaleString([], { ...o, timeZone: status.zone || undefined }) } catch { return d.toLocaleString([], o) } };
 const paste = id => pastes.find(p => p.id === id);
 const library = async () => { [profiles, pastes] = await Promise.all([api("GET", "/profiles"), api("GET", "/pastes")]) };
 
@@ -207,11 +223,17 @@ function stage(el, plan, live) {
 }
 const spark = t => { const m = Math.max(...t), n = t.length - 1; return `<svg viewBox="0 0 116 44" aria-hidden="true"><path d="M${t.map((v, i) => `${(i / n * 114 + 1).toFixed(1)} ${(42 - (v - 20) / (m - 20) * 38).toFixed(1)}`).join("L")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>` };
 
+const small = c => { const m = Math.max(...c.planned, ...c.measured, 60), n = Math.max(c.planned.length, c.measured.length, 2) - 1, line = a => a.length > 1 ? "M" + a.map((v, i) => `${(i / n * 114 + 1).toFixed(1)} ${(42 - (v - 20) / (m - 20) * 38).toFixed(1)}`).join("L") : ""; return `<svg viewBox="0 0 116 44" aria-hidden="true" fill="none" stroke-linejoin="round"><path d="${line(c.planned)}" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${line(c.measured)}" stroke="currentColor" stroke-width="2"/></svg>` };
+
 /* Planned against measured, with the paste's limits behind. */
-function plot(el, { plan, samples, step, melts, limits, drag, more }) {
-  el.innerHTML = `<svg class="plot" role="img" aria-label="Temperature over time"></svg><div class="key">${plan?.length ? '<span class="planned"><i></i>Planned</span>' : ""}${samples ? "<span><i></i>Measured</span>" : ""}${limits ? '<span class="window"><i></i>Allowed peak</span>' : ""}</div>`;
+/* Gives back a function that draws it again with newer readings. */
+function plot(el, o) {
+  const { samples, sides, limits } = o, asked = o.plan?.length;
+  el.innerHTML = `<svg class="plot" role="img" aria-label="Temperature over time"></svg><div class="key">${asked ? '<span class="planned"><i></i>Planned</span>' : ""}${samples ? "<span><i></i>Measured</span>" : ""}${sides ? '<span class="side"><i></i>Each sensor</span>' : ""}${limits ? '<span class="window"><i></i>Allowed peak</span>' : ""}</div>`;
   const svg = el.firstChild;
+  let over = null;
   const draw = () => {
+    const { plan, samples, sides, step, melts, limits, drag, more, live } = o;
     const W = svg.clientWidth, H = svg.clientHeight, L = 52, B = 26, all = [...(plan || []), ...(samples || []), limits?.peak.max || 0];
     const total = Math.max((plan?.length - 1) * 10 || 0, (samples?.length - 1) * step || 0, 60), gap = F ? 100 : 50, top = toC(Math.ceil(deg(Math.max(...all) + 8) / gap) * gap);
     const X = t => L + t / total * (W - L - 8), Y = v => H - B - v / top * (H - B - 10);
@@ -224,12 +246,15 @@ function plot(el, { plan, samples, step, melts, limits, drag, more }) {
     s += `<text x="${W - 8}" y="${H - 6}" text-anchor="end">min</text>`;
     if (melts) s += `<path d="M${L} ${Y(melts)}H${W - 8}" stroke="var(--soft)" stroke-width="1"/><text x="${L + 6}" y="${Y(melts) - 6}">Melts at ${deg(melts)} ${unit()}</text>`;
     if (plan?.length) s += `<path d="${line(plan, 10)}" fill="none" stroke="var(--soft)" stroke-width="2" stroke-dasharray="${drag || samples ? "6 5" : "6 5"}"/>`;
+    for (const a of sides || []) s += `<path d="${line(a, step)}" fill="none" stroke="var(--act)" stroke-width="1" opacity=".45"/>`;
     if (samples?.length) s += `<path d="${line(samples, step)}" fill="none" stroke="var(--act)" stroke-width="2.5" stroke-linejoin="round"/>`;
+    if (live && samples?.length) s += `<circle cx="${X((samples.length - 1) * step)}" cy="${Y(samples.at(-1))}" r="6" fill="var(--act)" stroke="var(--sheet)" stroke-width="2"/>`;
     if (drag) s += plan.map((v, i) => `<circle class="pt" data-i="${i}" tabindex="0" role="slider" aria-label="${clock(i * 10)}" aria-valuemin="${deg(20)}" aria-valuemax="${deg(300)}" aria-valuenow="${deg(v)}" cx="${X(i * 10)}" cy="${Y(v)}" r="6"/>`).join("");
     svg.innerHTML = s + `<g id="cross"></g>`;
     let held = -1;
     const cross = svg.lastChild, tip = el.querySelector(".tip") || el.appendChild(Object.assign(document.createElement("div"), { className: "tip", hidden: true }));
     svg.onpointermove = e => {
+      over = e;
       const r = svg.getBoundingClientRect(), t = Math.max(0, Math.min(total, (e.clientX - r.left - L) / (W - L - 8) * total));
       if (held >= 0) { plan[held] = Math.round(Math.max(20, Math.min(300, (H - B - (e.clientY - r.top)) / (H - B - 10) * top))); drag(plan); const p = svg.querySelector(`[data-i="${held}"]`); p.setAttribute("cy", Y(plan[held])); svg.querySelector("[stroke-dasharray]").setAttribute("d", line(plan, 10)) }
       const T = held >= 0 ? held * 10 : t, says = [clock(T)];
@@ -240,15 +265,17 @@ function plot(el, { plan, samples, step, melts, limits, drag, more }) {
       tip.hidden = false; tip.textContent = says.join(", "); tip.style.top = "14px";
       tip.style.left = Math.min(X(T) + 26, el.clientWidth - tip.offsetWidth - 8) + "px";
     };
-    svg.onpointerleave = () => { if (held < 0) { tip.hidden = true; cross.innerHTML = "" } };
+    svg.onpointerleave = () => { over = null; if (held < 0) { tip.hidden = true; cross.innerHTML = "" } };
     if (drag) {
       svg.onpointerdown = e => { const i = e.target.dataset?.i; if (i !== undefined) { held = +i; svg.setPointerCapture(e.pointerId) } };
       svg.onpointerup = () => { if (held >= 0) { held = -1; drag(plan, true) } };
       svg.onkeydown = e => { const i = e.target.dataset?.i, d = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key]; if (i === undefined || !d) return; e.preventDefault(); plan[i] = Math.max(20, Math.min(300, plan[i] + d)); drag(plan, true); draw(); svg.querySelector(`[data-i="${i}"]`).focus() };
     }
+    if (over) svg.onpointermove(over);
   };
   draw();
   new ResizeObserver(() => { if (svg.isConnected && svg.clientWidth) draw() }).observe(el);
+  return newer => { Object.assign(o, newer); draw() };
 }
 const fine = c => Math.abs(c.index) <= 100;
 const checked = (c, v) => c.unit === "°C" ? F ? deg(v) : tenth(v) : c.unit === "°C/s" ? rate(v) : v;
@@ -270,33 +297,49 @@ const pages = {
   async oven() {
     await library();
     if (!profiles.some(p => p.id === chosen)) chosen = profiles[0]?.id;
-    main.innerHTML = `<div id="fault"></div><div class="stage" id="stage"><canvas></canvas><svg></svg><div class="over"><div><div class="temp" id="temp"></div><div class="state" id="state"></div></div><div class="right" id="right"></div></div></div>
-      <div class="go" id="go"></div>
+    main.innerHTML = `<div id="fault"></div><div class="views" role="group" aria-label="View"><button data-view="details">Details</button><button data-view="screen">Oven's screen</button></div><div class="deck" id="deck"><div id="details"><div class="stage" id="stage"><canvas></canvas><svg></svg><div class="over"><div><div class="temp" id="temp"></div><div class="state" id="state"></div></div><div class="right" id="right"></div></div></div><div class="sheet live" id="live" hidden><div id="plot" style="position:relative"></div><div id="power"></div><dl class="now" id="now"></dl></div></div><div id="screen" hidden></div>
+      <div class="go" id="go"></div></div>
       <div class="two" id="idle"><section><h2>Reflow a board</h2><div class="list" style="margin-top:12px">${profiles.map(p => `<label class="row pick"><input type="radio" name="p" value="${p.id}" ${p.id === chosen ? "checked" : ""}>${spark(p.temps)}<span><strong>${esc(p.name)}</strong><span class="soft small">${esc(paste(p.paste)?.name || "No paste")}, peak ${deg(Math.max(...p.temps))} ${unit()}, ${clock((p.temps.length - 1) * 10)}</span></span>${score(p.report)}</label>`).join("")}</div></section>
       <form id="bake"><h2>Hold a temperature</h2><p class="soft small" style="margin:4px 0 14px">To dry parts or cure epoxy. The time starts once the oven is hot.</p><div class="fields"><label>Temperature, ${unit()}<input name="temp" type="number" ${F ? 'min="90" max="570" step="5" value="250"' : 'min="30" max="300" value="120"'} required></label><label>Minutes<input name="minutes" type="number" min="1" max="95" value="60" required></label></div><div class="acts"><button>Start bake</button></div></form></div>`;
     main.querySelectorAll("[name=p]").forEach(i => i.onchange = () => { chosen = +i.value; store.set("profile", chosen); drawn = ""; tick() });
     $("bake").onsubmit = attempt(async e => { const f = new FormData(e.target); await api("POST", "/bake", { temp: Math.round(toC(+f.get("temp"))), minutes: +f.get("minutes") }); say("Starting"); await poll() });
-    let drawn = "", last = 0;
+    let drawn = "", last = 0, chart = null, bars = null, charted = 0;
+    let mode = store.get("view") === "screen" ? "screen" : "details";
+    const show = m => { mode = m; store.set("view", m); main.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === m)); $("details").hidden = m !== "details"; $("screen").hidden = m === "details"; if (m === "screen") mirror($("screen")); tick() };
+    main.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
+    const live = () => {
+      if (!run?.samples.length) return;
+      const s = status, melts = run.paste?.meltsAt, want = run.paste?.limits.liquidSecs, off = s.aim ? s.temp - s.aim : 0;
+      if (charted !== run.id) { charted = run.id; chart = plot($("plot"), { ...curve(run), live: true }); bars = power($("power"), run) } else { chart(curve(run)); bars(run) }
+      const t = v => `${F ? Math.round(v * 1.8 + 32) : v.toFixed(1)}`, item = (k, v, more) => `<div><dt>${k}</dt><dd>${v}${more ? `<small>${more}</small>` : ""}</dd></div>`;
+      const hot = melts ? run.samples.filter(v => v >= melts * 10).length * run.step : 0;
+      $("now").innerHTML = item("Against the plan", !s.aim ? "Heater off" : Math.abs(off) < .5 ? "On it" : `${rate(Math.abs(tenth(off)))} ${unit()} ${off < 0 ? "below" : "above"}`, s.aim ? `aiming for ${deg(s.aim)} ${unit()}` : "")
+        + item("Sensors", `${t(s.sensors[0])}, ${t(s.sensors[1])}`, `left and right, ${unit()}`) + item("Heater", `${s.heat}%`) + item("Fan", s.fan ? `${s.fan}%` : "Off")
+        + item("Peak so far", `${t(Math.max(...run.samples) / 10)} ${unit()}`, run.paste ? `paste wants ${deg(run.paste.limits.peak.min)} to ${deg(run.paste.limits.peak.max)}` : "") + (melts ? item("Above melting", clock(hot), `paste wants ${clock(want.min)} to ${clock(want.max)}`) : "");
+    };
     const tick = () => {
       const s = status, p = profiles.find(p => p.id === chosen), on = ["reflow", "bake"].includes(s.activity);
       $("temp").innerHTML = s.online ? `${F ? Math.round(s.temp * 1.8 + 32) : Math.round(s.temp)}<sup>${unit()}</sup>` : "";
       $("state").textContent = s.starting ? "Starting" : phase();
       $("right").innerHTML = !on ? p && s.activity !== "fault" ? `<strong>${esc(p.name)}</strong>${clock((p.temps.length - 1) * 10)}, peak ${deg(Math.max(...p.temps))} ${unit()}` : "" : `<strong>${clock(Math.max(0, s.total - s.elapsed))}</strong>left, aiming for ${deg(s.aim)} ${unit()}`;
       $("fault").innerHTML = s.fault ? `<p class="fault"><b>Heater off.</b> ${esc(s.fault)} Then press S on the oven.</p>` : "";
-      $("idle").hidden = on;
-      const go = on ? `<button class="big stop" id="stop">Stop</button><p>${esc(words(s.run?.name || ""))}<br><span class="soft small">Heater ${s.heat}%, fan ${s.fan}%, sensors ${s.sensors?.map(t => F ? Math.round(t * 1.8 + 32) : t).join(" and ")} ${unit()}</span></p>` : `<button class="big main" id="start" ${!s.online || s.starting || !p || !["idle", "cooling"].includes(s.activity) ? "disabled" : ""}>Start ${esc(p?.name || "")}</button><p class="soft">${!s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : "Put the board in and shut the drawer first."}</p>`;
+      $("idle").hidden = on; $("deck").classList.toggle("on", on);
+      const go = on ? `<button class="big stop" id="stop">Stop</button><p>${esc(words(s.run?.name || ""))}${mode === "screen" ? `<br><span class="soft small">${F ? Math.round(s.temp * 1.8 + 32) : Math.round(s.temp)} ${unit()}, aiming for ${deg(s.aim)} ${unit()}. Heater ${s.heat}%, fan ${s.fan}%.</span>` : ""}</p>` : `<button class="big main" id="start" ${!s.online || s.starting || !p || !["idle", "cooling"].includes(s.activity) ? "disabled" : ""}>Start ${esc(p?.name || "")}</button><p class="soft">${!s.online ? "Switch the oven on to start." : s.problem ? esc(s.problem) : "Put the board in and shut the drawer first."}</p>`;
       if ($("go").dataset.html !== go) {
         $("go").dataset.html = go; $("go").innerHTML = go;
         if ($("start")) $("start").onclick = attempt(async () => { await api("POST", "/start", { profile: chosen }); await poll() });
         if ($("stop")) $("stop").onclick = attempt(async () => { await api("POST", "/stop"); say("Stopping"); await poll() });
       }
-      const live = on && run?.samples.length ? { temps: run.samples.map(t => t / 10), step: run.step, t: (run.samples.length - 1) * run.step } : null;
-      const key = [on, live?.t, chosen, $("stage").clientWidth].join();
-      if (key !== drawn) { drawn = key; stage($("stage"), live ? status.activity === "reflow" && run.planned.length ? run.planned : null : on ? null : p?.temps, live) }
+      const detailed = on && !!run?.samples.length;
+      $("stage").classList.toggle("low", detailed); $("live").hidden = !detailed;
+      if (detailed && mode === "details") live();
+      const key = [on, chosen, detailed, $("stage").clientWidth].join();
+      if (key !== drawn && !detailed && $("stage").clientWidth) { drawn = key; stage($("stage"), on ? null : p?.temps, null) } else if (detailed) drawn = "";
       if (last && !on && s.online) { const id = last; last = 0; if (s.activity !== "fault") location.hash = "runs/" + id } else if (on) last = s.run?.id || 0;
     };
     const size = new ResizeObserver(tick); size.observe($("stage"));
     leave = () => size.disconnect();
+    show(mode);
     return tick;
   },
 
@@ -316,9 +359,9 @@ const pages = {
   async runs(id) {
     if (id) return showRun(id);
     const runs = await api("GET", "/runs");
-    const when = r => r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : `Run ${r.id}`;
-    const ends = { finished: "Finished", stopped: "Stopped", fault: "Fault", lost: "Lost contact" };
-    main.innerHTML = `<div class="head"><h1>Runs</h1>${runs.length > 1 ? '<button class="plain" id="all">Delete all</button>' : ""}</div>${runs.length ? `<div class="list">${runs.map(r => `<div class="row rrow"><a href="#runs/${r.id}"><strong>${esc(words(r.name))}</strong><span class="soft small">${when(r)}${r.notes ? ", " + esc(r.notes) : ""}</span></a><span>${ends[r.result]}, ${clock(r.seconds)}</span>${r.report ? score(r.report) : "<span></span>"}<button class="plain" data-del="${r.id}" aria-label="Delete ${esc(words(r.name))}, ${when(r)}">Delete</button></div>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
+    const at = r => r.started ? when(r.started) : `Run ${r.id}`, ends = { finished: "Finished", stopped: "Stopped", fault: "Fault", lost: "Lost contact" };
+    const what = r => r.bake ? "Bake" : r.paste || "No paste", now = status.run && ["reflow", "bake"].includes(status.activity);
+    main.innerHTML = `<div class="head"><h1>Runs</h1>${runs.length > 1 ? '<button class="plain" id="all">Delete all</button>' : ""}</div>${now ? `<p style="padding-bottom:18px"><b>${esc(words(status.run.name))}</b> is running. <a href="#oven">Watch it</a></p>` : ""}${runs.length ? `<div class="list runs">${runs.map(r => `<div class="row rrow"><a href="#runs/${r.id}" tabindex="-1" aria-hidden="true">${small(r.curve)}</a><a href="#runs/${r.id}"><strong>${esc(words(r.name))}</strong><span class="soft small">${esc(what(r))}<br>${at(r)}${r.notes ? `<br>${esc(r.notes)}` : ""}</span></a><span class="small">${r.peak ? `Peak ${deg(Math.round(r.peak))} ${unit()}` : ""}${r.melted ? `<br><span class="soft">${clock(r.melted)} above melting</span>` : ""}</span><span class="small">${ends[r.result]}, ${clock(r.seconds)}${r.report ? score(r.report) : ""}</span><button class="plain" data-del="${r.id}" aria-label="Delete ${esc(words(r.name))}, ${at(r)}">Delete</button></div>`).join("")}</div><p class="soft small" style="padding-top:16px">The oven keeps the last 30 runs.</p>` : now ? "" : `<p>No runs yet. Every run is recorded here and checked against its paste.</p>`}`;
     const gone = async ids => { for (const id of ids) await api("DELETE", `/runs/${id}`); say(ids.length > 1 ? "Runs deleted" : "Run deleted"); await route() };
     main.querySelectorAll("[data-del]").forEach(b => sure(b, "Delete it", () => gone([b.dataset.del])));
     if ($("all")) sure($("all"), `Delete all ${runs.length}`, () => gone(runs.map(r => r.id)));
@@ -330,6 +373,7 @@ const pages = {
     const rows = [["leftGain", "Left sensor gain", .1, 1.9, .01], ["rightGain", "Right sensor gain", .1, 1.9, .01], ["leftOffset", `Left sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["rightOffset", `Right sensor offset, ${unit()}`, rate(-25), rate(25), F ? .1 : .25], ["fanMinimum", "Fan while heating, 0 (off) to 254", 0, 254, 1], ["finishBeep", "Beep when done, seconds", 0, 25.4, .1]];
     main.innerHTML = `<div class="head"><h1>Settings</h1></div><div class="two"><div>
       <form id="oven"><h2>Oven</h2>${s ? `<div class="fields" style="margin-top:12px">${s.fahrenheit == null ? "" : `<label class="wide">Show temperatures in<select name="fahrenheit"><option value="false">Celsius</option><option value="true" ${s.fahrenheit ? "selected" : ""}>Fahrenheit</option></select></label>`}${rows.map(([k, n, a, b, st]) => `<label>${n}<input name="${k}" type="number" min="${a}" max="${b}" step="${st}" data-c="${s[k]}" value="${k.endsWith("Offset") ? rate(s[k]) : s[k]}" required></label>`).join("")}</div><div class="acts"><button>Save settings</button></div>` : '<p class="soft">The oven isn\'t answering.</p>'}</form>
+      <section style="margin-top:40px"><h2>Time zone</h2><div id="zone"></div></section>
       <section style="margin-top:40px"><h2>Firmware</h2><div id="fw"></div>
       <label class="tick"><input type="checkbox" id="auto" ${up.automatic ? "checked" : ""}> Check for new versions once a day</label>
       <details><summary>Install from a file</summary><p class="soft small" style="margin:10px 0">Drop a file for either chip here and it goes to the right place.</p>
@@ -339,7 +383,7 @@ const pages = {
       <section style="margin-top:32px"><h2>API</h2><p style="margin-top:8px">Everything here can be scripted. <a href="/docs">Read the API docs</a></p></section>
       <section style="margin-top:32px"><h2>AI assistants</h2><p style="margin-top:8px">Claude Code, Codex, Cursor and others can plan profiles, start runs and read the results.</p><div class="acts" style="padding-top:14px"><a class="btn" href="#assistants">Set up an assistant</a></div></section>
       <section style="margin-top:32px"><h2>OpenTelemetry</h2><p style="margin-top:8px">Sends every run to a collector, so you can chart it in Grafana, Prometheus and others.</p><form id="otel"></form></section></div></div>`;
-    telemetry(ex);
+    telemetry(ex); zones();
     if (s) $("oven").onsubmit = attempt(async e => { const f = e.target, v = Object.fromEntries(rows.map(([k]) => [k, typed(f[k], k.endsWith("Offset") ? perC : Number)])); if (f.fahrenheit) v.fahrenheit = f.fahrenheit.value === "true"; await api("PATCH", "/settings", v); say("Settings saved"); await poll() });
     if ($("out")) $("out").onclick = attempt(async () => { await api("POST", "/logout"); gate() });
     let file = null;
@@ -481,7 +525,7 @@ function edit(id) {
 }
 let sessionCopy = 0;
 const telemetry = e => {
-  const el = $("otel"), at = e.sent && new Date(e.sent * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const el = $("otel"), at = e.sent && when(e.sent);
   const draw = e => { telemetry(e); if (e.sending) wait() };
   const wait = async () => { for (let n = 0; n < 20 && el.isConnected; n++) { await new Promise(f => setTimeout(f, 1000)); const now = await api("GET", "/export").catch(() => null); if (now && !now.sending) return el.isConnected && telemetry(now) } };
   const ask = what => attempt(async () => { const r = await api("POST", "/export/" + what); if (what === "runs") say(`Sending ${r.sending} ${r.sending === 1 ? "run" : "runs"}`); draw(await api("GET", "/export")) });
@@ -494,6 +538,13 @@ const telemetry = e => {
   if (!e.url) return;
   $("ping").onclick = ask("test"); $("past").onclick = ask("runs");
   $("mute").onclick = attempt(async () => { telemetry(await api("PATCH", "/export", { url: "" })); say("Stopped sending") });
+};
+const zones = () => {
+  const mine = Intl.DateTimeFormat().resolvedOptions().timeZone, z = status.zone, all = [...new Set([...(Intl.supportedValuesOf?.("timeZone") || []), "UTC", mine, ...(z ? [z] : [])])].sort();
+  $("zone").innerHTML = `<label style="margin-top:12px">Show times for<select>${z ? "" : '<option value="">Not set</option>'}${all.map(n => `<option value="${n}" ${n === z ? "selected" : ""}>${n.replaceAll("_", " ")}</option>`).join("")}</select></label><p class="soft small" style="margin-top:8px">${z ? "Used on this page, in the API and by AI assistants." : "This page uses your browser's until you set one. The API and AI assistants get UTC."}</p>${z === mine ? "" : `<div class="acts" style="padding-top:14px"><button>Use ${mine.replaceAll("_", " ")}</button></div>`}`;
+  const set = async zone => { status.zone = (await api("PATCH", "/clock", { zone })).zone; zones(); say("Time zone saved") };
+  $("zone").querySelector("select").onchange = attempt(e => set(e.target.value));
+  const b = $("zone").querySelector("button"); if (b) b.onclick = attempt(() => set(mine));
 };
 const sure = (b, word, f) => { const was = b.textContent; b.onclick = () => { b.textContent = word; b.classList.add("bad"); const t = setTimeout(() => { b.textContent = was; b.classList.remove("bad"); sure(b, word, f) }, 4000); b.onclick = attempt(async () => { clearTimeout(t); await f() }) } };
 
@@ -512,6 +563,34 @@ function editPaste(id) {
 
 const follow = ({ tracking: t, name }, bake = name.startsWith("Bake at ")) => t ? `<p style="padding-top:14px">${bake ? "Once hot" : "Until the solder should have set"}, the oven was <b>${rate(t.average)} ${unit()}</b> from the plan on average. At worst it was ${rate(Math.abs(t.worst))} ${unit()} too ${t.worst < 0 ? "cold" : "hot"}, at ${clock(t.at)}.</p>` : "";
 
+/* The oven's own screen, and its keys. It is only sent while someone asks for it. */
+function mirror(el) {
+  if (el.dataset.on) return;
+  el.dataset.on = 1;
+  el.innerHTML = `<div class="panel"><div><canvas width="1024" height="512" role="img" aria-label="What the oven's screen shows" hidden></canvas><p role="status">Getting the oven's screen</p></div>${["F1", "F2", "F3", "F4", "S"].map(k => `<button data-key="${k}">${k}</button>`).join("")}</div><p class="soft small" style="text-align:center;padding-top:12px">These work the oven, just like its own keys.</p>`;
+  const c = el.querySelector("canvas"), g = c.getContext("2d"), note = el.querySelector("[role=status]");
+  el.querySelectorAll("[data-key]").forEach(b => b.onclick = attempt(() => api("POST", "/key", { key: b.dataset.key })));
+  let was = "";
+  const draw = px => {
+    if (px.join() === was) return;
+    was = px.join(); g.fillStyle = "#143ceb"; g.fillRect(0, 0, 1024, 512); g.fillStyle = "#bed7eb";
+    for (let i = 0; i < 8192; i++) if (px[(i >> 10) * 128 + i % 128] >> (i >> 7 & 7) & 1) g.fillRect(i % 128 * 8, (i >> 7) * 8, 7, 7);
+  };
+  (async () => {
+    while (el.isConnected && !el.hidden) {
+      let wait = 120;
+      if (document.hidden) wait = 500;
+      else try {
+        const px = await api("GET", "/screen"), there = px.length === 1024;
+        if (there) draw(px);
+        if (there || c.hidden) { c.hidden = !there; note.hidden = there; note.textContent = "Getting the oven's screen" }
+      } catch (x) { wait = 2000; if ($("gate")) return; c.hidden = true; note.hidden = false; note.textContent = x.name === "TimeoutError" ? "The oven's Wi-Fi board isn't answering." : x.message }
+      await new Promise(f => setTimeout(f, wait));
+    }
+    delete el.dataset.on;
+  })();
+}
+
 /* Heater and fan under the curve, on the same time scale. */
 function power(el, r) {
   el.innerHTML = `<svg class="power" role="img" aria-label="Heater and fan power over time"></svg><div class="key"><span class="heat"><i></i>Heater</span><span class="fan"><i></i>Fan</span></div>`;
@@ -521,12 +600,15 @@ function power(el, r) {
     svg.innerHTML = [0, 100].map(v => `<path d="M${L} ${Y(v)}H${W - 8}" stroke="var(--line)"/><text x="${L - 8}" y="${+Y(v) + 4}" text-anchor="end">${v}${v ? "%" : ""}</text>`).join("") + `<path d="M${X(0)} ${H}L${line(r.heat)}L${X(r.heat.length - 1)} ${H}Z" fill="var(--act)" opacity=".35"/><path d="M${line(r.fan)}" fill="none" stroke="var(--soft)" stroke-width="2"/>`;
   };
   draw(); new ResizeObserver(() => { if (svg.isConnected && svg.clientWidth) draw() }).observe(el);
+  return newer => { r = newer; draw() };
 }
+
+const curve = r => ({ plan: r.planned, samples: r.samples.map(t => t / 10), sides: r.left.length ? [r.left, r.right].map(a => a.map(t => t / 10)) : null, step: r.step, melts: r.paste?.meltsAt, limits: r.paste?.limits, more: r.left.length ? i => [`left ${tenth(F ? r.left[i] * .18 + 32 : r.left[i] / 10)}, right ${tenth(F ? r.right[i] * .18 + 32 : r.right[i] / 10)}`, `heater ${r.heat[i]}%`, `fan ${r.fan[i]}%`] : null });
 
 async function showRun(id) {
   const r = await api("GET", `/runs/${id}`), ends = { finished: "Finished", stopped: "Stopped before the end", fault: "Ended by a fault", lost: "Lost contact with the oven", running: "Running" };
-  main.innerHTML = `<div class="head"><div><h1>${esc(words(r.name))}</h1><p class="soft">${r.started ? new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet"><div id="plot" style="position:relative"></div><div id="power"></div></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}${follow(r)}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
-  plot($("plot"), { plan: r.planned, samples: r.samples.map(t => t / 10), step: r.step, melts: r.paste?.meltsAt, limits: r.paste?.limits, more: r.left.length ? i => [`left ${tenth(F ? r.left[i] * .18 + 32 : r.left[i] / 10)}, right ${tenth(F ? r.right[i] * .18 + 32 : r.right[i] / 10)}`, `heater ${r.heat[i]}%`, `fan ${r.fan[i]}%`] : null });
+  main.innerHTML = `<div class="head"><div><h1>${esc(words(r.name))}</h1><p class="soft">${r.started ? when(r.started) + ". " : ""}${ends[r.result]}.</p></div><a href="#runs">All runs</a></div><div class="two"><div><div class="sheet"><div id="plot" style="position:relative"></div><div id="power"></div></div><div class="acts"><button id="csv">Download CSV</button><button class="plain" id="del">Delete</button></div></div><div>${r.paste ? report(r.report) : ""}${follow(r)}<p class="soft small" style="padding:10px 0 18px">Measured by the oven's own sensors. The board itself can run cooler, so check with a thermocouple once.</p><form id="note"><label>Notes, such as the board or batch<textarea name="notes" maxlength="400">${esc(r.notes)}</textarea></label><div class="acts"><button>Save note</button></div></form></div></div>`;
+  plot($("plot"), curve(r));
   if (r.heat.length > 1) power($("power"), r);
   $("csv").onclick = attempt(async () => { const a = document.createElement("a"); a.href = URL.createObjectURL(await api("GET", `/runs/${r.id}.csv`)); a.download = `run-${r.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000) });
   $("note").onsubmit = attempt(async e => { await api("PATCH", `/runs/${r.id}`, { notes: e.target.notes.value }); say("Note saved") });

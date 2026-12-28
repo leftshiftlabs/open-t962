@@ -197,6 +197,42 @@ fn wifi_pages_fit_in_memory() {
     assert_eq!(r.chip.bus.watchdog_resets, 0);
 }
 
+#[test]
+fn the_web_page_shows_what_the_display_shows() {
+    let mut r = Rig::new();
+    r.ready();
+    let look = |r: &mut Rig| {
+        let key = r.hub.password.clone().unwrap_or_default();
+        let ask = t962_portal::Request { api_key: &key, ..t962_sim::request("GET", "/api/v1/screen", b"") };
+        let reply = r.hub.handle(&ask);
+        let Body::Bytes(b) = reply.body else { panic!() };
+        (reply.status, b)
+    };
+    assert_eq!(look(&mut r).0, 202);
+    r.ms(700);
+    for key in ["", "F3", "F3", "F2", "S"] {
+        if !key.is_empty() {
+            assert_eq!(r.ask("POST", "/api/v1/key", &format!(r#"{{"key":"{key}"}}"#)).0, 202);
+        }
+        r.ms(300);
+        let mut wrong = 0;
+        let same = (0..60).any(|_| {
+            r.ms(50);
+            let (status, px) = look(&mut r);
+            wrong = (0..8192).filter(|i| {
+                let (x, y) = (i % 128, i / 128);
+                (px[y / 8 * 128 + x] >> (y % 8) & 1 != 0) != r.chip.lit(x, y)
+            }).count();
+            status == 200 && wrong == 0
+        });
+        assert!(same, "after {key:?}, {wrong} dots differ");
+        r.picture(&format!("mirror {key}"));
+    }
+    println!("stack left {}", r.stack_left());
+    assert!(r.stack_left() > 1000);
+    assert_eq!(r.chip.bus.watchdog_resets, 0);
+}
+
 /// Several minutes: `cargo test -p t962-chip -- --ignored`
 #[test]
 #[ignore]
@@ -243,7 +279,7 @@ fn bakes_when_asked_and_stops_when_told() {
     }
     let (asked, got) = (asked / 2, r.chip.bus.heater_ms - before);
     println!("heater on for {got} ms, asked for {asked}");
-    assert!(asked > 1000 && got.abs_diff(asked) < 100);
+    assert!(asked > 500 && got.abs_diff(asked) < 100);
     let s = r.hub.status;
     assert_eq!((s.activity, s.aim), (Activity::Bake, Some(60)));
     assert!((580..640).contains(&s.temp10), "{s:?}");

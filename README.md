@@ -23,7 +23,7 @@ open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP
 
 <img src="docs/images/screens.png" width="100%" alt="Nine screens from the oven's display">
 
-**The same oven in your browser.** Start a run from your desk and watch it live on a phone or computer. It needs no app, account or cloud.
+**The same oven in your browser.** Start a run from your desk and watch it live on a phone or computer, on a large chart or on a copy of the oven's own screen with its keys. It needs no app, account or cloud.
 
 <img src="docs/images/oven.png" width="100%" alt="The web page during a run, at 197 °C and cooling">
 

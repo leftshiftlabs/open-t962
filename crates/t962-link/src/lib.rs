@@ -3,10 +3,12 @@
 //! wires, and how it gets there intact.
 
 pub mod image;
+pub mod mirror;
 mod msg;
 mod wire;
 
 pub use heapless::{self, String, Vec};
+pub use mirror::Mirror;
 pub use msg::*;
 pub use wire::{Link, crc16, crc32};
 

@@ -32,7 +32,7 @@ use esp_hal::{
     flash::Flash,
     rng::{Rng, TrngSource},
     timer::timg::{MwdtStage, TimerGroup},
-    uart::{Config, Uart},
+    uart::{Config, RxConfig, Uart},
     usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_println::println;
@@ -173,7 +173,9 @@ async fn main(spawner: Spawner) {
         .into_async();
     spawner.spawn(console::run(board, usb).expect("task"));
 
-    let mut oven = Uart::new(p.UART1, Config::default().with_baudrate(t962_link::BAUD))
+    // Leaves room for what arrives while a request is answered.
+    let early = RxConfig::default().with_fifo_full_threshold(32);
+    let mut oven = Uart::new(p.UART1, Config::default().with_baudrate(t962_link::BAUD).with_rx(early))
         .expect("serial")
         .with_rx(p.GPIO1)
         .with_tx(p.GPIO2)

@@ -89,7 +89,7 @@ fn a_new_client_needs_no_handshake() {
     assert_eq!((&r["supportedVersions"][0], &r["resultType"]), (&json!(NEW), &json!("complete")));
     assert!(r["ttlMs"].is_u64() && r["cacheScope"].is_string() && r["capabilities"]["tools"].is_object());
     assert_eq!(r["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "open-t962");
-    for (method, key, n) in [("tools/list", "tools", 25), ("resources/list", "resources", 6), ("resources/templates/list", "resourceTemplates", 3), ("prompts/list", "prompts", 2)] {
+    for (method, key, n) in [("tools/list", "tools", 26), ("resources/list", "resources", 6), ("resources/templates/list", "resourceTemplates", 3), ("prompts/list", "prompts", 2)] {
         let (_, v) = new(&mut w, method, json!({}));
         assert_eq!(v["result"][key].as_array().unwrap().len(), n, "{method}");
         assert!(v["result"]["ttlMs"].is_u64(), "{method}");

@@ -15,6 +15,7 @@ pub mod release;
 pub mod slots;
 mod update;
 mod updates;
+mod zone;
 
 pub use api::{Asset, Body, Request, Response};
 pub use export::{Export, Post, Reply};

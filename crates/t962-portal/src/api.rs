@@ -1,5 +1,5 @@
 use crate::hub::{Hub, Run};
-use crate::{Paste, Profile, plan, report};
+use crate::{Paste, Profile, plan, report, zone};
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use serde_json::{Value, json};
@@ -120,6 +120,8 @@ fn word<T: serde::Serialize>(v: T) -> Value {
 pub(crate) fn version(v: [u8; 3]) -> String {
     format!("{}.{}.{}", v[0], v[1], v[2])
 }
+
+const KEYS: [&str; 5] = ["F1", "F2", "F3", "F4", "S"];
 
 const SETTINGS: [(&str, f32, f32); 6] = [
     ("fanMinimum", 1.0, 0.0),
@@ -296,6 +298,31 @@ impl Hub {
                 let _ = self.link.send_first(ToOven::Stop);
                 with(202, json!({ "stopping": true }))
             }
+            ("GET", "screen", None, _) => {
+                self.oven()?;
+                match self.look() {
+                    Ok(px) => Ok(Response {
+                        status: 200,
+                        kind: "application/octet-stream",
+                        body: Body::Bytes(px.into()),
+                        headers: Vec::new(),
+                    }),
+                    Err(waited) if waited > 2500 => no(409, "The oven's firmware is too old to show its screen here. Update it in Settings."),
+                    Err(_) => with(202, json!({ "waiting": true })),
+                }
+            }
+            ("POST", "key", None, _) => {
+                let v: Value = parse(r)?;
+                let Some(k) = KEYS.iter().position(|k| v["key"] == *k) else {
+                    return no(422, "The keys are F1, F2, F3, F4 and S.");
+                };
+                self.oven()?;
+                if self.status.activity == Activity::Fault {
+                    return no(409, "The oven has a fault. Check it, then press S on the oven.");
+                }
+                self.tell(ToOven::Key(k as u8))?;
+                with(202, json!({ "pressed": KEYS[k] }))
+            }
             ("GET", "pastes", None, _) => ok(json!(self.pastes)),
             ("POST", "pastes", None, _) => {
                 let mut p: Paste = parse(r)?;
@@ -400,16 +427,12 @@ impl Hub {
                 }
                 ok(self.profile_json(&self.profiles[i]))
             }
-            ("GET", "runs", None, _) => {
-                let list = self.runs.iter().rev().map(|r| {
-                    json!({
-                        "id": r.id, "name": r.name, "profile": r.profile, "started": r.started,
-                        "result": r.result, "seconds": r.samples.len().saturating_sub(1) * r.step as usize,
-                        "report": r.paste.as_ref().map(|p| run_report(r, p)), "notes": r.notes,
-                    })
-                });
-                ok(json!(list.collect::<Vec<_>>()))
-            }
+            ("GET", "runs", None, _) => Ok(Response {
+                status: 200,
+                kind: JSON,
+                body: Body::Bytes(self.runs_json(true)),
+                headers: Vec::new(),
+            }),
             (_, "runs", Some(b), None) => {
                 let csv = b.strip_suffix(".csv");
                 let id = csv.unwrap_or(b).parse::<u32>().ok();
@@ -459,6 +482,7 @@ impl Hub {
                             profile: run.profile,
                             paste: run.paste.as_ref(),
                             started: run.started,
+                            started_local: self.local(run.started),
                             result: &run.result,
                             notes: &run.notes,
                             report: run.paste.as_ref().map(|p| run_report(run, p)),
@@ -544,6 +568,16 @@ impl Hub {
                     self.settings[i] = value;
                 }
                 ok(self.settings_json())
+            }
+            ("GET", "clock", None, _) => ok(self.clock_json()),
+            ("PATCH", "clock", None, _) => {
+                let v: Value = parse(r)?;
+                match v["zone"].as_str() {
+                    Some("") => self.set_zone(None),
+                    Some(z) if zone::known(z) => self.set_zone(Some(z)),
+                    _ => return no(422, "That isn't a time zone. Use a name such as America/New_York."),
+                }
+                ok(self.clock_json())
             }
             ("GET", "wifi", None, _) => ok(self.wifi_json()),
             ("POST", "wifi", Some("scan"), None) => {
@@ -667,6 +701,46 @@ impl Hub {
         v
     }
 
+    fn clock_json(&self) -> Value {
+        json!({ "time": self.local(self.unix()), "zone": self.zone })
+    }
+
+    /// `None` for a time from before the clock was set.
+    fn local(&self, unix: u64) -> Option<String> {
+        (unix > 0).then(|| zone::local(self.zone.as_deref(), unix))
+    }
+
+    /// Every run, newest first. Written one at a time, because the board has little memory.
+    pub(crate) fn runs_json(&self, curves: bool) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.runs.len() * 1100 + 2);
+        out.push(b'[');
+        for r in self.runs.iter().rev() {
+            if out.len() > 1 {
+                out.push(b',')
+            }
+            let melts = r.paste.as_ref().map(|p| p.melts_at as f32 * 10.0);
+            let row = RunRow {
+                id: r.id,
+                name: &r.name,
+                profile: r.profile,
+                paste: r.paste.as_ref().map(|p| p.name.as_str()),
+                bake: r.bake,
+                started: r.started,
+                started_local: self.local(r.started),
+                result: &r.result,
+                seconds: r.samples.len().saturating_sub(1) * r.step as usize,
+                peak: r.samples.iter().max().map(|&t| t as f32 / 10.0),
+                melted: melts.map(|m| r.samples.iter().filter(|&&t| t as f32 >= m).count() * r.step as usize),
+                report: r.paste.as_ref().map(|p| run_report(r, p)),
+                notes: &r.notes,
+                curve: curves.then(|| curve_of(r)),
+            };
+            out.extend(serde_json::to_vec(&row).unwrap_or_default())
+        }
+        out.push(b']');
+        out
+    }
+
     fn wifi_json(&self) -> Value {
         let n = &self.net;
         let [a, b, c, d] = n.ip;
@@ -706,6 +780,7 @@ impl Hub {
             "sensors": [tenth(s.left10), tenth(s.right10)],
             "aim": s.aim,
             "fahrenheit": self.fahrenheit,
+            "zone": self.zone,
             "elapsed": s.elapsed,
             "total": s.total,
             "heat": s.heat,
@@ -719,12 +794,53 @@ impl Hub {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunRow<'a> {
+    id: u32,
+    name: &'a str,
+    profile: Option<u32>,
+    paste: Option<&'a str>,
+    bake: Option<u16>,
+    started: u64,
+    started_local: Option<String>,
+    result: &'a str,
+    seconds: usize,
+    peak: Option<f32>,
+    melted: Option<usize>,
+    report: Option<crate::Report>,
+    notes: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    curve: Option<Small>,
+}
+
+/// A run in few enough points for a small picture.
+#[derive(serde::Serialize)]
+struct Small {
+    step: usize,
+    planned: Vec<u16>,
+    measured: Vec<u16>,
+}
+
+fn curve_of(r: &Run) -> Small {
+    let plan = plan_of(r);
+    let secs = ((r.samples.len().max(1) - 1) * r.step as usize).max((plan.len().max(1) - 1) * 10);
+    let step = secs.div_ceil(23).max(1);
+    Small {
+        step,
+        planned: (0..24).map_while(|i| planned(&plan, i * step)).map(|t| t as u16).collect(),
+        measured: (0..24).map_while(|i| r.samples.get(i * step / r.step as usize)).map(|&t| (t.max(0) as u16 + 5) / 10).collect(),
+    }
+}
+
+#[derive(serde::Serialize)]
 struct RunView<'a> {
     id: u32,
     name: &'a str,
     profile: Option<u32>,
     paste: Option<&'a Paste>,
     started: u64,
+    #[serde(rename = "startedLocal")]
+    started_local: Option<String>,
     result: &'a str,
     notes: &'a str,
     report: Option<crate::Report>,

@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use t962_link::{News, image::Header};
 use t962_portal::{Body, Hub, OPENAPI, Request, Response};
 use t962_sim::{World, request};
-use t962_ui::{Key, Screen};
+use t962_ui::{Fault, Key, Screen};
 
 fn world() -> World {
     let mut w = locked();
@@ -195,7 +195,7 @@ fn password_mode_guards_everything_but_stop() {
             routes += 1;
         }
     }
-    assert_eq!(routes, 40);
+    assert_eq!(routes, 44);
 
     let ask = |w: &mut World, key: &str, cookie: &str| {
         w.serve(&Request { api_key: key, cookie, ..request("GET", "/api/v1/status", b"") }).status
@@ -663,4 +663,83 @@ fn a_collectors_key_only_goes_where_it_was_meant_for() {
         assert_eq!(set(&mut w, bad).0, 422);
     }
     assert_eq!(get(&mut w, "/export")["url"], "http://192.168.1.11:4318/v1/metrics");
+}
+
+fn screen(w: &mut World) -> (u16, Vec<u8>) {
+    let r = w.serve(&request("GET", "/api/v1/screen", b""));
+    let Body::Bytes(b) = r.body else { panic!() };
+    (r.status, b)
+}
+
+#[test]
+fn the_web_page_sees_and_works_the_panel() {
+    let mut w = world();
+    assert_eq!(screen(&mut w).0, 202);
+    run(&mut w, 600);
+    for keys in [vec![], vec!["F3"], vec!["F1", "F2"], vec!["S"]] {
+        for k in keys {
+            assert_eq!(call(&mut w, "POST", "/key", json!({ "key": k })).0, 202);
+            run(&mut w, 200);
+        }
+        // Until nothing moves on it.
+        let still = (0..200).any(|_| {
+            run(&mut w, 100);
+            screen(&mut w) == (200, w.fb.px.concat())
+        });
+        assert!(still, "{:?}", w.app.screen);
+    }
+    assert_eq!(call(&mut w, "POST", "/key", json!({ "key": "F5" })).0, 422);
+    // It starts over once nobody has looked for a while.
+    run(&mut w, 4000);
+    assert_eq!(screen(&mut w).0, 202);
+    run(&mut w, 600);
+    assert_eq!(screen(&mut w).0, 200);
+
+    w.app.raise(Fault::LeftSensor);
+    run(&mut w, 500);
+    assert_eq!(call(&mut w, "POST", "/key", json!({ "key": "S" })).0, 409);
+    w.app.incoming(t962_link::ToOven::Key(4));
+    assert_eq!(w.app.screen, Screen::Fault);
+}
+
+#[test]
+fn an_oven_too_old_to_send_its_screen_is_told_apart() {
+    let mut w = world();
+    w.no_mirror = true;
+    for _ in 0..25 {
+        assert_eq!(screen(&mut w).0, 202);
+        run(&mut w, 100);
+    }
+    run(&mut w, 100);
+    assert_eq!(screen(&mut w).0, 409);
+}
+
+#[test]
+fn runs_say_what_they_were_and_when_in_local_time() {
+    let mut w = world();
+    w.set_clock(1_782_900_000);
+    assert_eq!(call(&mut w, "PATCH", "/clock", json!({ "zone": "Nowhere" })).0, 422);
+    assert_eq!(call(&mut w, "PATCH", "/clock", json!({ "zone": "America/New_York" })).0, 200);
+    call(&mut w, "POST", "/start", json!({ "profile": 1 }));
+    run(&mut w, 1000);
+    heat(&mut w, 460);
+    call(&mut w, "POST", "/bake", json!({ "temp": 100, "minutes": 1 }));
+    run(&mut w, 1000);
+    heat(&mut w, 300);
+    run(&mut w, 200);
+    w.restart_board();
+    run(&mut w, 3000);
+    assert_eq!(get(&mut w, "/status")["zone"], "America/New_York");
+    let runs = get(&mut w, "/runs");
+    let (bake, solder) = (&runs[0], &runs[1]);
+    assert!(solder["startedLocal"].as_str().unwrap().ends_with("-04:00"), "{solder}");
+    assert!(solder["paste"].is_string() && solder["peak"].as_f64().unwrap() > 225.0 && solder["melted"].as_u64().unwrap() > 20, "{solder}");
+    assert_eq!((&bake["bake"], &bake["paste"], &bake["melted"]), (&json!(100), &json!(null), &json!(null)));
+    for r in [bake, solder] {
+        let c = &r["curve"];
+        let (p, m) = (c["planned"].as_array().unwrap(), c["measured"].as_array().unwrap());
+        assert!((10..=24).contains(&p.len()) && (10..=24).contains(&m.len()), "{c}");
+        assert!(m.iter().map(|t| t.as_f64().unwrap()).fold(0.0, f64::max) > r["peak"].as_f64().unwrap() - 12.0, "{c}");
+    }
+    assert_eq!(call(&mut w, "PATCH", "/clock", json!({ "zone": "" })).1["zone"], json!(null));
 }

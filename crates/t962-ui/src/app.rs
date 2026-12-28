@@ -734,6 +734,14 @@ impl App {
                     self.start_bake()
                 }
             }
+            ToOven::Watch(_) => {}
+            // A fault has to be looked at where the oven is.
+            ToOven::Key(k) => {
+                let keys = [Key::F1, Key::F2, Key::F3, Key::F4, Key::S];
+                if let Some(&k) = keys.get(k as usize).filter(|_| self.screen != Screen::Fault) {
+                    self.key(k)
+                }
+            }
             ToOven::Stop => {
                 if self.heating() {
                     self.stop()

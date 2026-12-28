@@ -1,7 +1,7 @@
-use crate::{Export, Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles};
-use alloc::{format, string::String, vec::Vec};
+use crate::{Export, Paste, Profile, Updates, VERSION, starter_pastes, starter_profiles, zone};
+use alloc::{format, string::String, vec, vec::Vec};
 use serde::{Deserialize, Serialize};
-use t962_link::image::Header;
+use t962_link::{image::Header, mirror};
 use t962_link::{
     Activity, CHUNK, Curve, End, Found, FromOven, Link, Net, NetState, PROTOCOL, PasswordKey,
     Refusal, SETTINGS, SLOTS, Status, ToOven, Version,
@@ -15,6 +15,8 @@ const RECORD: u8 = 1;
 const KEEP: usize = 30;
 /// How long the oven may be silent before its run counts as over.
 const SILENT: u32 = 60_000;
+/// How long the oven's screen is kept up to date after someone looked at it.
+const LOOK: u32 = 3000;
 const LETTERS: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 /// A record to keep in flash, or to delete when `value` is `None`.
@@ -84,6 +86,20 @@ pub struct Run {
     pub notes: String,
 }
 
+/// The oven's screen, while someone looks at it.
+#[derive(Default)]
+pub(crate) struct Screen {
+    pub px: Vec<u8>,
+    /// A bit for each page that has arrived.
+    pub pages: u8,
+    /// When it was last looked at, since when, and when the oven was last asked.
+    looked: Option<u32>,
+    since: u32,
+    asked: Option<u32>,
+    /// Damaged frames by then. One of them may have been a part of it.
+    bad: u32,
+}
+
 pub struct Hub {
     pub link: Link<ToOven, FromOven, 8>,
     rand: fn() -> u32,
@@ -119,11 +135,14 @@ pub struct Hub {
     update_begun: u32,
     pub updates: Updates,
     pub(crate) export: Export,
+    /// Such as `Europe/London`. Times are given in UTC until it is set.
+    pub zone: Option<String>,
     was_alive: bool,
     /// Last time the oven's status agreed with `current`.
     heated: u32,
     /// Heat and fan added up since the last sample, and how many times.
     power: [u32; 3],
+    pub(crate) screen: Screen,
     /// Why the board last started, and the memory it has left.
     pub reset: String,
     pub free: u32,
@@ -162,9 +181,11 @@ impl Hub {
             update_begun: 0,
             updates: Updates::default(),
             export: Export::default(),
+            zone: None,
             was_alive: false,
             heated: 0,
             power: [0; 3],
+            screen: Screen::default(),
             reset: String::new(),
             free: 0,
         }
@@ -210,6 +231,7 @@ impl Hub {
             _ if key == "updates" => self.updates.automatic = value != b"off",
             _ if key == "trial" => self.updates.trial = serde_json::from_slice(value).ok(),
             _ if key == "export" || key == "exported" => self.load_export(key, value),
+            _ if key == "zone" => self.zone = String::from_utf8(value.to_vec()).ok().filter(|z| zone::known(z)),
             _ if key == "wifi" => self.wifi = serde_json::from_slice(value).unwrap_or_default(),
             _ => {}
         }
@@ -285,6 +307,15 @@ impl Hub {
         self.password_set = true;
         self.password = p;
         self.tell_password();
+    }
+
+    /// `None` for UTC.
+    pub(crate) fn set_zone(&mut self, zone: Option<&str>) {
+        self.zone = zone.map(Into::into);
+        self.changes.push(Change {
+            key: "zone".into(),
+            value: self.zone.clone().map(String::into_bytes),
+        })
     }
 
     fn tell_password(&mut self) {
@@ -394,11 +425,22 @@ impl Hub {
                 self.updated = Some(false);
             }
         }
+        let ago = |t: Option<u32>| t.map_or(u32::MAX, |t| now.wrapping_sub(t));
+        if ago(self.screen.looked) < LOOK {
+            if self.oven_alive() && ago(self.screen.asked) >= 500 {
+                self.screen.asked = Some(now);
+                let bad = core::mem::replace(&mut self.screen.bad, self.link.bad_frames);
+                self.link.tell(&ToOven::Watch(self.screen.pages != 0xff || bad != self.link.bad_frames), out)
+            }
+        } else if !self.screen.px.is_empty() {
+            self.screen = Screen::default()
+        }
         self.link.poll(now, out);
         let alive = self.link.alive();
         if self.was_alive && !alive {
             self.oven_version = None;
             self.status = Status::default();
+            (self.screen.pages, self.screen.since) = (0, now);
         }
         self.was_alive = alive;
         if self.current.is_some() && now.wrapping_sub(self.heated) > SILENT {
@@ -489,6 +531,12 @@ impl Hub {
             }
             FromOven::Slot { slot, curve } => self.slot_changed(slot, curve),
             FromOven::Settings(s) => self.settings = s,
+            FromOven::Screen { page, tiles, data } => {
+                let s = &mut self.screen;
+                if mirror::place(&mut s.px, page, tiles, &data) {
+                    s.pages |= 1 << page
+                }
+            }
             FromOven::Fahrenheit(f) => self.fahrenheit = Some(f),
             FromOven::Wifi(on) => {
                 self.wifi.on = on;
@@ -522,6 +570,18 @@ impl Hub {
                 self.set_password(p)
             }
         }
+    }
+
+    /// Someone looks at the oven's screen. Gives it once all of it has arrived,
+    /// and how long that has taken so far if it hasn't.
+    pub(crate) fn look(&mut self) -> Result<&[u8], u32> {
+        let s = &mut self.screen;
+        if s.looked.is_none() {
+            s.px = vec![0; mirror::PAGE * mirror::PAGES];
+            s.since = self.now;
+        }
+        s.looked = Some(self.now);
+        if s.pages == 0xff { Ok(&s.px) } else { Err(self.now.wrapping_sub(s.since)) }
     }
 
     fn slot_changed(&mut self, slot: u8, curve: Option<Curve>) {

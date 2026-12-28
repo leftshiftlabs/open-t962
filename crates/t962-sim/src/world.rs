@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use t962_heat::{Drive, Heat, Model, STEP_MS};
 use t962_link::image::{self, Header};
-use t962_link::{Found, FromOven, Link, Net, NetState, ToOven};
+use t962_link::{Found, FromOven, Link, Mirror, Net, NetState, ToOven};
 use t962_portal::release::{File, Release};
 use t962_portal::{Body, Fetch, Hub, NetCommand, Package, Post, Reply, Request, Response, Staging, VERSION, sniff};
 use t962_ui::{App, Fb, Key, Screen};
@@ -58,6 +58,9 @@ pub struct World {
     now: u32,
     oven: Link<FromOven, ToOven, 4>,
     told: u32,
+    mirror: Mirror,
+    /// Whether the oven's firmware is from before it could send its screen.
+    pub no_mirror: bool,
     /// Oven time since the last reading was sent.
     untold: u32,
     loader: Option<Loader>,
@@ -106,6 +109,8 @@ impl World {
             now: 0,
             oven: Link::new(rand() as u16),
             told: 0,
+            mirror: Mirror::new(),
+            no_mirror: false,
             untold: 0,
             loader: None,
             reboot: None,
@@ -202,6 +207,11 @@ impl World {
                 (s.heat, s.fan) = (self.drive.heat, self.drive.fan);
                 self.oven.tell(&FromOven::Status(s), &mut |b| wire.extend(b));
             }
+            if self.now % 40 == 0 {
+                for m in std::iter::from_fn(|| self.mirror.next(&self.fb.px, self.now)).take(2) {
+                    self.oven.tell(&m, &mut |b| wire.extend(b))
+                }
+            }
         }
         self.oven.poll(self.now, &mut |b| wire.extend(b));
         for _ in 0..PER_TICK.min(self.to_oven.len()) {
@@ -230,6 +240,11 @@ impl World {
     fn oven_hears(&mut self, m: ToOven) {
         let Some(l) = &mut self.loader else {
             let begin = matches!(m, ToOven::UpdateBegin(_));
+            if let ToOven::Watch(all) = m
+                && !self.no_mirror
+            {
+                self.mirror.watch(all, self.now)
+            }
             self.app.incoming(m);
             if begin && self.app.screen == Screen::Update {
                 self.reboot = Some(self.now + 400);

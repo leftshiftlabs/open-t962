@@ -118,6 +118,9 @@ pub enum FromOven {
     InstallUpdate,
     /// Whether the panel shows °F. Every temperature in a message is in °C.
     Fahrenheit(bool),
+    /// Part of the screen: 128 columns of 8 pixels, cut into 8 tiles. `data` has
+    /// the ones whose bit is set in `tiles`.
+    Screen { page: u8, tiles: u8, data: Vec<u8, { crate::mirror::PAGE }> },
 }
 
 /// What the Wi-Fi board knows about new releases.
@@ -192,6 +195,10 @@ pub enum ToOven {
     UpdateBegin(crate::image::Header),
     UpdateChunk { at: u32, data: Vec<u8, CHUNK> },
     News(News),
+    /// Send the screen for the next few seconds, all of it again if true.
+    Watch(bool),
+    /// A key pressed on the web page: F1 to F4, then S.
+    Key(u8),
 }
 
 /// [`FromOven`] as the bootloader sends it. It has 8 KB to fit in, so it leaves

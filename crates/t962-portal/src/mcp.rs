@@ -277,6 +277,7 @@ impl Hub {
             "delete_run" => ("DELETE", at("runs"), &none),
             "get_settings" => ("GET", "settings".into(), &none),
             "change_settings" => ("PATCH", "settings".into(), &args),
+            "set_time_zone" => ("PATCH", "clock".into(), &args),
             "get_wifi" => ("GET", "wifi".into(), &none),
             "find_networks" => ("POST", "wifi/scan".into(), &none),
             "join_network" => ("POST", "wifi/join".into(), &args),
@@ -285,6 +286,10 @@ impl Hub {
             "install_update" => ("POST", "updates/install".into(), &none),
             _ => return fail(200, -32602, format!("Unknown tool: {}", quote(name))),
         };
+        if name == "list_runs" {
+            // Without the small curves, which get_run has in full.
+            return Ok(said(true, &String::from_utf8(self.runs_json(false)).unwrap_or_default()));
+        }
         let (ok, _, mut text) = self.call(r, method, &path, body);
         if ok && name == "list_profiles" {
             // The curves would fill an assistant's memory, and get_profile has them.
