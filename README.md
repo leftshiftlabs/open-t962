@@ -10,7 +10,7 @@
 
 </div>
 
-The T-962 is a cheap infrared oven for soldering circuit boards. The hardware is fine. The software it ships with is hard to read, hard to trust, and can't tell you whether your board was soldered properly.
+The T-962 is a cheap infrared oven for soldering circuit boards. The hardware is fine. The software leaves much to be desired.
 
 open t962 replaces it. New firmware runs on the oven's own chip, and a small ESP32-S3 board puts the oven on your Wi-Fi with a web page, an API and one-button updates.
 
