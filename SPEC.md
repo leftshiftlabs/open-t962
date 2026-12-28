@@ -147,7 +147,9 @@ Everything the web page does goes through `/api/v1`. AI assistants use the same 
 
 ### The web page while the oven runs
 
-The Oven page has two views, and remembers which one was used last. **Details** has the plan and the measurements on a large chart, with each sensor, the heater, the fan, and how the run compares with the paste so far. **Oven's screen** shows the panel itself, with its five keys.
+The Oven page has two views, and remembers which one was used last. **Details** has the plan and the measurements on a large chart, with each sensor, the heater, the fan, and how the run compares with the paste so far. **Oven's screen** shows the panel itself, with its five keys. The temperature, the time left and Start or Stop stay at the top of both.
+
+The oven finishes a run without the Wi-Fi board. If the board or the oven stops answering during one, the page keeps the run on screen with the last readings dimmed, for up to 2 minutes, and carries on when it hears from them again. It says so when the board has restarted.
 
 ### Time
 
