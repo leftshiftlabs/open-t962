@@ -34,6 +34,9 @@ pub struct Bus {
     rx: VecDeque<u8>,
     pub faults: Vec<String>,
     pub heater_ms: u32,
+    /// How long the fan was on, each time.
+    pub fan_turns: Vec<u32>,
+    fan_was: bool,
     pub floating_ms: u32,
     pub beeper_ms: u32,
     pub watchdog_resets: u32,
@@ -203,7 +206,15 @@ impl Bus {
         self.heater_ms += on as u32;
         self.floating_ms += floating as u32;
         self.beeper_ms += (self.out[0] & self.dir[0] & 1 << 21 != 0) as u32;
-        let d = Drive { heat: on as u8 * 100, fan: self.low(8) as u8 * 100 };
+        let fan = self.dir[0] & 1 << 8 != 0 && self.low(8);
+        if fan && !self.fan_was {
+            self.fan_turns.push(0)
+        }
+        if let Some(n) = self.fan_turns.last_mut().filter(|_| fan) {
+            *n += 1
+        }
+        self.fan_was = fan;
+        let d = Drive { heat: on as u8 * 100, fan: fan as u8 * 100 };
         self.oven.step(d, 0.001);
         if self.mcr & 1 != 0 && self.now - self.timer_from >= self.mr0 {
             self.t0ir |= 1
@@ -333,6 +344,8 @@ impl Chip {
             rx: VecDeque::new(),
             faults: Vec::new(),
             heater_ms: 0,
+            fan_turns: Vec::new(),
+            fan_was: false,
             floating_ms: 0,
             beeper_ms: 0,
             watchdog_resets: 0,

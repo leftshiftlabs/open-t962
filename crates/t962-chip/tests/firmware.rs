@@ -247,6 +247,23 @@ fn bakes_when_asked_and_stops_when_told() {
 }
 
 #[test]
+fn the_fan_turns_for_long_enough_to_move_air() {
+    let mut r = Rig::new();
+    r.ready();
+    r.ask("POST", "/api/v1/bake", r#"{"temp":100,"minutes":5}"#);
+    r.ms(5000);
+    assert!(r.chip.bus.fan_turns.is_empty(), "{:?}", r.chip.bus.fan_turns);
+    assert_eq!(r.ask("PATCH", "/api/v1/settings", r#"{"fanMinimum":77}"#).0, 200);
+    r.ms(1000);
+    r.chip.bus.fan_turns.clear();
+    r.ms(10_000);
+    let turns = &r.chip.bus.fan_turns;
+    println!("{turns:?}");
+    assert!((2900..=3100).contains(&turns.iter().sum::<u32>()));
+    assert!(turns[1..turns.len() - 1].iter().all(|&n| n >= 99), "{turns:?}");
+}
+
+#[test]
 fn a_cut_off_sensor_switches_the_heater_off() {
     let mut r = Rig::new();
     r.ready();

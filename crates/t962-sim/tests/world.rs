@@ -81,6 +81,60 @@ fn a_profile_started_from_the_web_runs_and_leaves_a_record() {
 }
 
 #[test]
+fn a_run_keeps_its_record_when_the_board_restarts() {
+    let mut w = world();
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 2})).0, 202);
+    run(&mut w, 1000);
+    for _ in 0..1200 {
+        w.step(20, 100)
+    }
+    let before = w.hub.current.clone().unwrap();
+    assert!(before.samples.len() > 55, "{}", before.samples.len());
+    w.restart_board();
+    for _ in 0..500 {
+        w.step(20, 100)
+    }
+    let after = w.hub.current.clone().expect("carries on");
+    assert_eq!((after.id, &after.name, after.paste.is_some()), (before.id, &before.name, true));
+    assert!(after.samples.len() > before.samples.len());
+    assert!(after.samples.windows(2).all(|p| (p[0] - p[1]).abs() < 60), "{:?}", after.samples);
+    heat(&mut w, 400);
+    run(&mut w, 3000);
+    let runs = get(&mut w, "/runs");
+    assert_eq!((runs.as_array().unwrap().len(), &runs[0]["result"]), (1, &json!("finished")));
+}
+
+#[test]
+fn a_run_started_while_the_board_restarts_is_recorded() {
+    let mut w = world();
+    w.restart_board();
+    run(&mut w, 200);
+    w.key(Key::S);
+    run(&mut w, 5000);
+    assert_eq!(w.hub.current.as_ref().map(|r| r.result.as_str()), Some("running"));
+    w.key(Key::S);
+    run(&mut w, 1000);
+    assert_eq!(get(&mut w, "/runs")[0]["result"], "stopped");
+}
+
+#[test]
+fn a_run_that_ends_while_the_board_restarts_is_kept() {
+    let mut w = world();
+    assert_eq!(call(&mut w, "POST", "/start", json!({"profile": 2})).0, 202);
+    run(&mut w, 1000);
+    for _ in 0..1200 {
+        w.step(20, 100)
+    }
+    w.restart_board();
+    run(&mut w, 200);
+    w.key(Key::S);
+    run(&mut w, 8000);
+    let runs = get(&mut w, "/runs");
+    assert_eq!((runs.as_array().unwrap().len(), &runs[0]["result"]), (1, &json!("lost")));
+    assert!(runs[0]["seconds"].as_u64().unwrap() > 80);
+}
+
+#[test]
 fn password_mode_guards_everything_but_stop() {
     let mut w = locked();
     for k in [Key::F4, Key::F4] {

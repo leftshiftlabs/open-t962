@@ -16,6 +16,8 @@ const MARGIN: i32 = 250;
 /// A sensor that is cut off reads the top of its range.
 const CUT_OFF: i32 = 9000;
 const SAFE: i32 = 500;
+/// Percent. Less than this only makes the fan twitch.
+const LEAST_FAN: i32 = 10;
 
 /// What a run wants from the oven now.
 #[derive(Clone, Copy)]
@@ -85,9 +87,10 @@ impl Heat {
         if error.abs() < 150 && (out < 100_000 || error < 0) {
             self.hold = (self.hold + error * 5 / 4).clamp(0, 60_000);
         }
+        let fan = (-out / 1000).max(fan_min as i32).min(100);
         let drive = Drive {
             heat: (out / 1000).clamp(0, 100) as u8,
-            fan: (-out / 1000).clamp(fan_min.min(100) as i32, 100) as u8,
+            fan: if fan < LEAST_FAN { 0 } else { fan as u8 },
         };
         self.check(sides, temp, &plan, drive.heat)?;
         Ok(drive)
@@ -221,6 +224,15 @@ mod tests {
         }
         assert!((2380..2520).contains(&top), "peak {top}");
         assert!(worst < 150, "off by {worst}");
+    }
+
+    #[test]
+    fn the_fan_rests_unless_it_can_turn() {
+        let plan = |aim| Some(Plan { aim, next: aim, peak: 1000 });
+        let fan = |temp, min| Heat::new().step([temp, temp], plan(1000), min).unwrap().fan;
+        assert_eq!((fan(900, 3), fan(1010, 3)), (0, 0));
+        assert_eq!((fan(900, 20), fan(1010, 20)), (20, 20));
+        assert_eq!((fan(1050, 0), fan(1200, 0)), (40, 100));
     }
 
     #[test]

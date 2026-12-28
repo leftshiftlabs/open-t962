@@ -9,6 +9,10 @@ use t962_link::{
 
 const SAMPLES: usize = 300;
 const RUNS: usize = 30;
+/// Seconds between writes of the run in progress, so a restart doesn't lose it.
+const KEEP: usize = 30;
+/// How long the oven may be silent before its run counts as over.
+const SILENT: u32 = 60_000;
 const LETTERS: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 /// A record to keep in flash, or to delete when `value` is `None`.
@@ -183,6 +187,10 @@ impl Hub {
         if !self.password_set {
             self.set_password(Some(self.random_text(12)));
         }
+        for r in self.runs.extract_if(.., |r| r.result == "running").collect::<Vec<_>>() {
+            self.end_run("lost");
+            self.current = Some(r)
+        }
         self.check_trial();
         self.connect();
         self.hello();
@@ -317,6 +325,9 @@ impl Hub {
 
     /// Call often, and with `now` in milliseconds since start.
     pub fn poll(&mut self, now: u32, staging: &mut dyn Staging, out: &mut impl FnMut(&[u8])) {
+        if self.now == 0 {
+            self.heated = now
+        }
         self.now = now;
         self.poll_updates(staging);
         while let Some(i) = self.found_sent {
@@ -348,10 +359,12 @@ impl Hub {
         let alive = self.link.alive();
         if self.was_alive && !alive {
             self.oven_version = None;
-            self.end_run("lost");
             self.status = Status::default();
         }
         self.was_alive = alive;
+        if self.current.is_some() && now.wrapping_sub(self.heated) > SILENT {
+            self.end_run("lost")
+        }
     }
 
     /// Sends the staged firmware to the oven.
@@ -557,8 +570,17 @@ impl Hub {
     }
 
     fn begin(&mut self, name: String, profile: Option<u32>, paste: Option<Paste>, planned: Vec<u16>) {
+        let known = |r: &Run| r.name == name && r.planned == planned && (self.heating() || r.samples.len() < 5);
+        if self.current.as_ref().is_some_and(known) {
+            return;
+        }
+        // Most of this one is missing, so its record would be wrong.
+        if self.heating() && self.status.ran > 20 {
+            return;
+        }
         self.end_run("lost");
         self.refusal = None;
+        self.heated = self.now;
         let last = self.runs.iter().map(|r| r.id).max().unwrap_or(0);
         self.current = Some(Run {
             id: last + 1,
@@ -579,6 +601,10 @@ impl Hub {
             return;
         };
         let due = (self.status.ran / r.step) as usize;
+        let had = r.samples.len();
+        // Joins up what was missed while the board restarted.
+        let from = r.samples.last().map_or(self.status.temp10, |&t| t) as i32;
+        let (rise, gap) = (self.status.temp10 as i32 - from, (due + 1).saturating_sub(had) as i32);
         while r.samples.len() <= due {
             if r.samples.len() == SAMPLES {
                 let mut i = 0;
@@ -589,7 +615,13 @@ impl Hub {
                 r.step *= 2;
                 return;
             }
-            r.samples.push(self.status.temp10)
+            let n = (r.samples.len() - had) as i32 + 1;
+            r.samples.push((from + rise * n / gap) as i16)
+        }
+        let every = KEEP / r.step as usize;
+        if had / every < r.samples.len() / every {
+            let r = r.clone();
+            self.keep("run", r.id, Some(&r))
         }
     }
 

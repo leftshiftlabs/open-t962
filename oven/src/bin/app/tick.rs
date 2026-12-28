@@ -5,8 +5,11 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use t962_oven::*;
 
 pub const MS: u32 = 10;
-/// Half a second. Heat and fan are on for part of each.
+/// Half a second. The heater is on for part of each.
 const WINDOW: u32 = 50;
+/// The fan is on or off for a tenth of a second at a time. That is a whole
+/// number of mains cycles, at 50 or 60 Hz, and long enough to turn it.
+const FAN_TURN: u32 = 10;
 /// The heater goes off when the main loop hasn't asked for heat for this long.
 const PATIENCE: u32 = 60;
 const KEYS: u32 = F1 | F2 | F3 | F4 | S;
@@ -24,6 +27,7 @@ static mut IN: Ring = Ring { from: AtomicU32::new(0), to: AtomicU32::new(0), byt
 
 static HEAT: AtomicU32 = AtomicU32::new(0);
 static FAN_ON: AtomicU32 = AtomicU32::new(0);
+static FAN_OWED: AtomicU32 = AtomicU32::new(0);
 static LEFT: AtomicU32 = AtomicU32::new(0);
 static PHASE: AtomicU32 = AtomicU32::new(0);
 static LAST: AtomicU32 = AtomicU32::new(0);
@@ -124,9 +128,15 @@ fn tick() {
     PHASE.store(phase, Relaxed);
     let left = LEFT.load(Relaxed);
     LEFT.store(left.saturating_sub(1), Relaxed);
-    for (pin, percent) in [(HEATER, &HEAT), (FAN, &FAN_ON)] {
-        let on = left > 0 && phase * 100 < percent.load(Relaxed) * WINDOW;
-        put(if on { CLR0 } else { SET0 }, pin);
+    let on = left > 0 && phase * 100 < HEAT.load(Relaxed) * WINDOW;
+    put(if on { CLR0 } else { SET0 }, HEATER);
+    if left == 0 {
+        put(SET0, FAN)
+    } else if phase % FAN_TURN == 0 {
+        // Spreads the turns out evenly.
+        let owed = FAN_OWED.load(Relaxed) + FAN_ON.load(Relaxed);
+        put(if owed >= 100 { CLR0 } else { SET0 }, FAN);
+        FAN_OWED.store(if owed >= 100 { owed - 100 } else { owed }, Relaxed);
     }
 
     let down = !get(PIN0) & KEYS;

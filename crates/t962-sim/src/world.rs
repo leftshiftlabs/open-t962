@@ -262,6 +262,11 @@ impl World {
         }
     }
 
+    /// The power to the Wi-Fi board fails for a moment.
+    pub fn restart_board(&mut self) {
+        self.board_back = Some(self.now + 1500)
+    }
+
     fn board(&mut self) {
         if let Some(t) = self.board_back {
             self.to_board.clear();

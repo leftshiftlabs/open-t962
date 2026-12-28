@@ -204,7 +204,7 @@ impl App {
             peak: 0,
             slots: [const { None }; SLOTS],
             guest: None,
-            settings: [8, 10, 100, 100, 100, 100, 0],
+            settings: [0, 10, 100, 100, 100, 100, 0],
             bake_temp: 120,
             bake_secs: 3600,
             bake_time: false,
@@ -426,26 +426,39 @@ impl App {
         self.run_ms = 0;
         self.ran_ms = 0;
         self.hist_len = 0;
-        if self.board {
-            let c = self.guest.clone().unwrap_or_else(|| link::Curve {
+        self.go(Screen::Run);
+        self.say_started();
+    }
+
+    fn started(&self) -> Option<FromOven> {
+        match self.screen {
+            Screen::Run => Some(FromOven::Started(self.guest.clone().unwrap_or_else(|| link::Curve {
                 name: self.name(self.sel).try_into().unwrap_or_default(),
                 melt: self.melt(self.sel) as u16,
                 temps: self.curve(self.sel).0.iter().copied().collect(),
-            });
-            self.say(FromOven::Started(c));
+            }))),
+            Screen::Baking => Some(FromOven::BakeStarted {
+                temp: self.bake_temp as u16,
+                secs: self.bake_secs as u16,
+            }),
+            _ => None,
         }
-        self.go(Screen::Run);
+    }
+
+    fn say_started(&mut self) {
+        if self.board
+            && let Some(m) = self.started()
+        {
+            self.say(m)
+        }
     }
 
     fn start_bake(&mut self) {
         self.bake_left_ms = self.bake_secs * 1000;
         self.bake_hot = false;
         self.ran_ms = 0;
-        self.say(FromOven::BakeStarted {
-            temp: self.bake_temp as u16,
-            secs: self.bake_secs as u16,
-        });
         self.go(Screen::Baking);
+        self.say_started();
     }
 
     #[inline(never)]
@@ -639,6 +652,10 @@ impl App {
             return self.out.pop_front();
         }
         self.sync += 1;
+        if self.sync == SYNCED {
+            // The board may have restarted during a run.
+            return self.started().or_else(|| self.out.pop_front());
+        }
         Some(match self.sync {
             1 => FromOven::Hello {
                 protocol: link::PROTOCOL,
@@ -836,7 +853,7 @@ impl App {
     }
 }
 
-const SYNCED: usize = 3 + SLOTS;
+const SYNCED: usize = 4 + SLOTS;
 
 fn ease(v: i32, to: i32, ms: u32) -> i32 {
     let d = to - v;
